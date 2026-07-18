@@ -1,0 +1,122 @@
+{{define "index.html"}}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>短链接管理 · Shortlink</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-base-url="{{.BaseURL}}">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Shortlink 管理台">
+        <span class="brand-mark brand-mark-small" aria-hidden="true">↗</span>
+        <span>Shortlink</span>
+      </a>
+      <div class="topbar-actions">
+        <span class="account-name">{{.Username}}</span>
+        <form method="post" action="/logout">
+          <button class="button button-quiet" type="submit">退出</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-shell">
+    <section class="page-heading">
+      <div>
+        <p class="eyebrow">LINKS</p>
+        <h1>短链接</h1>
+        <p class="muted">创建、编辑和管理跳转地址</p>
+      </div>
+      <button id="new-link-button" class="button button-primary" type="button">新建短链接</button>
+    </section>
+
+    <section class="toolbar" aria-label="链接筛选">
+      <label class="search-field">
+        <span class="sr-only">搜索链接</span>
+        <input id="search-input" type="search" placeholder="搜索短码或目标地址" autocomplete="off">
+      </label>
+      <span id="link-count" class="toolbar-count">0 条链接</span>
+    </section>
+
+    <section class="table-wrap" aria-live="polite">
+      <table>
+        <thead>
+          <tr>
+            <th>短链接</th>
+            <th>目标地址</th>
+            <th>状态</th>
+            <th>更新时间</th>
+            <th><span class="sr-only">操作</span></th>
+          </tr>
+        </thead>
+        <tbody id="links-body"></tbody>
+      </table>
+      <div id="empty-state" class="empty-state" hidden>
+        <div class="empty-icon" aria-hidden="true">↗</div>
+        <h2>还没有短链接</h2>
+        <p>创建第一个短链接，它会立即出现在这里。</p>
+        <button class="button button-secondary" type="button" data-empty-create>新建短链接</button>
+      </div>
+      <div id="loading-state" class="loading-state">正在加载…</div>
+    </section>
+  </main>
+
+  <dialog id="link-dialog" class="dialog">
+    <form id="link-form" method="dialog" class="dialog-panel">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow" id="dialog-eyebrow">NEW LINK</p>
+          <h2 id="dialog-title">新建短链接</h2>
+        </div>
+        <button class="icon-button" type="button" data-close-dialog aria-label="关闭">×</button>
+      </div>
+      <div id="form-error" class="alert alert-error" role="alert" hidden></div>
+      <label class="field-label">
+        <span>目标地址</span>
+        <input id="target-url" name="target_url" type="url" placeholder="https://example.com/article" required autocomplete="off">
+      </label>
+      <label class="switch-row">
+        <span>
+          <strong>启用链接</strong>
+          <small>关闭后访问会返回 410</small>
+        </span>
+        <input id="enabled-input" type="checkbox" checked>
+      </label>
+      <div class="dialog-footer">
+        <button class="button button-quiet" type="button" data-close-dialog>取消</button>
+        <button id="submit-link" class="button button-primary" type="submit">创建链接</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="qr-dialog" class="dialog qr-dialog">
+    <section class="dialog-panel qr-panel">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">READY</p>
+          <h2>短链接已创建</h2>
+        </div>
+        <button class="icon-button" type="button" data-close-qr aria-label="关闭">×</button>
+      </div>
+      <div class="qr-content">
+        <img id="qr-image" class="qr-image" alt="短链接二维码">
+        <div class="qr-details">
+          <a id="result-url" class="result-url" target="_blank" rel="noreferrer"></a>
+          <p id="result-target" class="muted result-target"></p>
+          <div class="button-row">
+            <button id="copy-link" class="button button-primary" type="button">复制链接</button>
+            <a id="download-qr" class="button button-secondary" download>下载二维码</a>
+          </div>
+          <span id="copy-feedback" class="copy-feedback" role="status"></span>
+        </div>
+      </div>
+    </section>
+  </dialog>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
+{{end}}
