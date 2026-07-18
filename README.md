@@ -93,4 +93,22 @@ docker build -t shortlink .
 docker run --rm -p 8080:8080 -v "$PWD/data:/app/data" --env-file .env shortlink
 ```
 
+Docker Compose：
+
+```bash
+cp .env.example .env
+# 修改 .env 中的域名、密码和密钥
+docker compose up -d --build
+```
+
+服务发布到宿主机的 `8080` 端口，SQLite 数据保存在名为 `shortlink-data` 的 Docker 卷中。
+
+仓库内的 `.github/workflows/docker.yml` 会在推送 `main`、推送 `v*` 版本标签或手动触发时，构建 `linux/amd64` 和 `linux/arm64` 镜像并上传到：
+
+```text
+ghcr.io/<GitHub 用户或组织>/<仓库名>
+```
+
+`main` 分支生成 `main` 和 `latest` 标签，`v1.2.3` 标签会生成 `1.2.3`、`1.2`、`latest` 等标签。私有镜像需要使用前先执行 `docker login ghcr.io`。
+
 SQLite 使用 WAL 模式，备份时建议短暂停止服务后复制 `data/links.db`，或使用 SQLite 的在线备份工具。

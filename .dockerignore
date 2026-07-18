@@ -1,0 +1,14 @@
+.git
+.github
+.agents
+.codex
+.env
+.gocache
+data
+shortlink
+*-cookies.txt
+qr*.png
+qr-headers.txt
+*.db
+*.db-shm
+*.db-wal

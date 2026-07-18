@@ -1,0 +1,23 @@
+services:
+  shortlink:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ghcr.io/nhirsama/shortlink:latest
+    container_name: shortlink
+    restart: unless-stopped
+    # ports:
+    #   - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      ADDR: 0.0.0.0:8080
+      DATABASE_PATH: /app/data/links.db
+    volumes:
+      - ./data:/app/data
+    networks:
+      - net
+
+networks:
+  net:
+    external: true
