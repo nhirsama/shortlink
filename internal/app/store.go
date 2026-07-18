@@ -8,10 +8,10 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"math/big"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	shortCodeLength = 8
-	base62Alphabet  = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	shortCodeLength        = 8
+	base62Alphabet         = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	shortCodeSpace  uint64 = 62 * 62 * 62 * 62 * 62 * 62 * 62 * 62
 )
 
 var (
@@ -114,7 +115,7 @@ func (s *Store) CreateLink(ctx context.Context, targetURL, secret string) (Link,
 	}
 	defer tx.Rollback()
 
-	now := time.Now().UTC().Unix()
+	now := time.Now().Unix()
 	result, err := tx.ExecContext(ctx,
 		`INSERT INTO links (code, target_url, enabled, created_at, updated_at) VALUES (NULL, ?, 1, ?, ?)`,
 		targetURL, now, now,
@@ -127,10 +128,14 @@ func (s *Store) CreateLink(ctx context.Context, targetURL, secret string) (Link,
 		return Link{}, fmt.Errorf("read inserted link id: %w", err)
 	}
 
-	var code string
+	var link Link
 	for collision := 0; collision < 16; collision++ {
-		code = generateShortCode(secret, id, collision)
-		_, err = tx.ExecContext(ctx, `UPDATE links SET code = ? WHERE id = ?`, code, id)
+		code := generateShortCode(secret, id, collision)
+		link, err = scanLink(tx.QueryRowContext(ctx,
+			`UPDATE links SET code = ? WHERE id = ?
+			 RETURNING id, code, target_url, enabled, created_at, updated_at`,
+			code, id,
+		))
 		if err == nil {
 			break
 		}
@@ -144,7 +149,7 @@ func (s *Store) CreateLink(ctx context.Context, targetURL, secret string) (Link,
 	if err := tx.Commit(); err != nil {
 		return Link{}, fmt.Errorf("commit create link: %w", err)
 	}
-	return s.GetLink(ctx, code)
+	return link, nil
 }
 
 func (s *Store) GetLink(ctx context.Context, code string) (Link, error) {
@@ -153,6 +158,22 @@ func (s *Store) GetLink(ctx context.Context, code string) (Link, error) {
 		code,
 	)
 	return scanLink(row)
+}
+
+func (s *Store) ResolveLink(ctx context.Context, code string) (string, bool, error) {
+	var targetURL string
+	var enabled bool
+	err := s.db.QueryRowContext(ctx,
+		`SELECT target_url, enabled FROM links WHERE code = ?`,
+		code,
+	).Scan(&targetURL, &enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, ErrNotFound
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("resolve link: %w", err)
+	}
+	return targetURL, enabled, nil
 }
 
 func (s *Store) ListLinks(ctx context.Context, limit, offset int) ([]Link, int, error) {
@@ -185,18 +206,15 @@ func (s *Store) ListLinks(ctx context.Context, limit, offset int) ([]Link, int, 
 }
 
 func (s *Store) UpdateLink(ctx context.Context, code, targetURL string, enabled bool) (Link, error) {
-	now := time.Now().UTC().Unix()
-	result, err := s.db.ExecContext(ctx,
-		`UPDATE links SET target_url = ?, enabled = ?, updated_at = ? WHERE code = ?`,
-		targetURL, boolInt(enabled), now, code,
-	)
-	if err != nil {
+	link, err := scanLink(s.db.QueryRowContext(ctx,
+		`UPDATE links SET target_url = ?, enabled = ?, updated_at = ? WHERE code = ?
+		 RETURNING id, code, target_url, enabled, created_at, updated_at`,
+		targetURL, enabled, time.Now().Unix(), code,
+	))
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return Link{}, fmt.Errorf("update link: %w", err)
 	}
-	if err := requireAffected(result); err != nil {
-		return Link{}, err
-	}
-	return s.GetLink(ctx, code)
+	return link, err
 }
 
 func (s *Store) DeleteLink(ctx context.Context, code string) error {
@@ -214,16 +232,14 @@ type rowScanner interface {
 func scanLink(row rowScanner) (Link, error) {
 	var (
 		link                 Link
-		enabled              int
 		createdAt, updatedAt int64
 	)
-	if err := row.Scan(&link.ID, &link.Code, &link.TargetURL, &enabled, &createdAt, &updatedAt); err != nil {
+	if err := row.Scan(&link.ID, &link.Code, &link.TargetURL, &link.Enabled, &createdAt, &updatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Link{}, ErrNotFound
 		}
 		return Link{}, fmt.Errorf("scan link: %w", err)
 	}
-	link.Enabled = enabled == 1
 	link.CreatedAt = time.Unix(createdAt, 0).UTC()
 	link.UpdatedAt = time.Unix(updatedAt, 0).UTC()
 	return link, nil
@@ -240,27 +256,23 @@ func requireAffected(result sql.Result) error {
 	return nil
 }
 
-func boolInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
-}
-
 func generateShortCode(secret string, id int64, collision int) string {
 	mac := hmac.New(sha256.New, []byte(secret))
-	fmt.Fprintf(mac, "%d:%d", id, collision)
-	number := new(big.Int).SetBytes(mac.Sum(nil))
+	message := strconv.AppendInt(make([]byte, 0, 24), id, 10)
+	message = append(message, ':')
+	message = strconv.AppendInt(message, int64(collision), 10)
+	_, _ = mac.Write(message)
 
-	base := big.NewInt(int64(len(base62Alphabet)))
-	space := new(big.Int).Exp(base, big.NewInt(shortCodeLength), nil)
-	number.Mod(number, space)
+	// Reduce the big-endian digest modulo 62^8 without allocating a big.Int.
+	var number uint64
+	for _, value := range mac.Sum(nil) {
+		number = (number*256 + uint64(value)) % shortCodeSpace
+	}
 
 	code := make([]byte, shortCodeLength)
-	remainder := new(big.Int)
 	for i := shortCodeLength - 1; i >= 0; i-- {
-		number.QuoRem(number, base, remainder)
-		code[i] = base62Alphabet[remainder.Int64()]
+		code[i] = base62Alphabet[number%uint64(len(base62Alphabet))]
+		number /= uint64(len(base62Alphabet))
 	}
 	return string(code)
 }

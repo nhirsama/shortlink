@@ -60,5 +60,6 @@ func (p *cloudflarePurger) Purge(ctx context.Context, urls ...string) error {
 		responseBody, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 		return fmt.Errorf("purge Cloudflare cache: status %d: %s", response.StatusCode, responseBody)
 	}
+	_, _ = io.Copy(io.Discard, response.Body)
 	return nil
 }

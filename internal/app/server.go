@@ -15,13 +15,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/skip2/go-qrcode"
-
 	"shortlink/web"
 )
 
 type server struct {
 	cfg       Config
+	baseURL   string
 	store     *Store
 	auth      *sessionManager
 	purger    cachePurger
@@ -59,6 +58,7 @@ func NewHandler(cfg Config, store *Store, logger *slog.Logger) (http.Handler, er
 	}
 	s := &server{
 		cfg:       cfg,
+		baseURL:   strings.TrimRight(cfg.PublicBaseURL, "/"),
 		store:     store,
 		auth:      newSessionManager(cfg),
 		purger:    newCachePurger(cfg),
@@ -141,9 +141,9 @@ func (s *server) listLinks(w http.ResponseWriter, r *http.Request) {
 		s.internalAPIError(w, "list links", err)
 		return
 	}
-	items := make([]linkResponse, 0, len(links))
-	for _, link := range links {
-		items = append(items, s.toResponse(link))
+	items := make([]linkResponse, len(links))
+	for i, link := range links {
+		items[i] = s.toResponse(link)
 	}
 	writeJSON(w, http.StatusOK, listResponse{Items: items, Total: total, Page: page})
 }
@@ -231,7 +231,7 @@ func (s *server) linkQR(w http.ResponseWriter, r *http.Request) {
 		s.handleStoreAPIError(w, "get link for qr", err)
 		return
 	}
-	png, err := qrcode.Encode(s.shortURL(code), qrcode.Low, 192)
+	png, err := encodeStyledQR(s.shortURL(code))
 	if err != nil {
 		s.internalAPIError(w, "encode qr code", err)
 		return
@@ -249,7 +249,7 @@ func (s *server) redirect(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	link, err := s.store.GetLink(r.Context(), code)
+	targetURL, enabled, err := s.store.ResolveLink(r.Context(), code)
 	if errors.Is(err, ErrNotFound) {
 		s.noStore(w)
 		http.NotFound(w, r)
@@ -261,14 +261,14 @@ func (s *server) redirect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	if !link.Enabled {
+	if !enabled {
 		s.noStore(w)
 		http.Error(w, "link disabled", http.StatusGone)
 		return
 	}
 
 	s.redirectCacheHeaders(w, code)
-	w.Header().Set("Location", link.TargetURL)
+	w.Header().Set("Location", targetURL)
 	w.WriteHeader(http.StatusFound)
 }
 
@@ -321,7 +321,7 @@ func (s *server) toResponse(link Link) linkResponse {
 }
 
 func (s *server) shortURL(code string) string {
-	return strings.TrimRight(s.cfg.PublicBaseURL, "/") + "/" + code
+	return s.baseURL + "/" + code
 }
 
 func (s *server) purge(r *http.Request, code string) {
@@ -411,12 +411,24 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 
 type statusRecorder struct {
 	http.ResponseWriter
-	status int
+	status      int
+	wroteHeader bool
 }
 
 func (r *statusRecorder) WriteHeader(status int) {
+	if r.wroteHeader {
+		return
+	}
+	r.wroteHeader = true
 	r.status = status
 	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(body []byte) (int, error) {
+	if !r.wroteHeader {
+		r.WriteHeader(http.StatusOK)
+	}
+	return r.ResponseWriter.Write(body)
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, destination any) error {
@@ -463,8 +475,11 @@ func validShortCode(code string) bool {
 	if len(code) != shortCodeLength {
 		return false
 	}
-	for _, char := range code {
-		if !strings.ContainsRune(base62Alphabet, char) {
+	for i := range len(code) {
+		char := code[i]
+		if !((char >= '0' && char <= '9') ||
+			(char >= 'A' && char <= 'Z') ||
+			(char >= 'a' && char <= 'z')) {
 			return false
 		}
 	}

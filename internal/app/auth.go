@@ -24,32 +24,32 @@ type sessionClaims struct {
 }
 
 type sessionManager struct {
-	username string
-	password string
-	secret   []byte
-	ttl      time.Duration
-	secure   bool
-	now      func() time.Time
+	username     string
+	usernameHash [sha256.Size]byte
+	passwordHash [sha256.Size]byte
+	secret       []byte
+	ttl          time.Duration
+	secure       bool
+	now          func() time.Time
 }
 
 func newSessionManager(cfg Config) *sessionManager {
 	return &sessionManager{
-		username: cfg.AdminUsername,
-		password: cfg.AdminPassword,
-		secret:   []byte(cfg.SessionSecret),
-		ttl:      cfg.SessionTTL,
-		secure:   cfg.CookieSecure,
-		now:      time.Now,
+		username:     cfg.AdminUsername,
+		usernameHash: sha256.Sum256([]byte(cfg.AdminUsername)),
+		passwordHash: sha256.Sum256([]byte(cfg.AdminPassword)),
+		secret:       []byte(cfg.SessionSecret),
+		ttl:          cfg.SessionTTL,
+		secure:       cfg.CookieSecure,
+		now:          time.Now,
 	}
 }
 
 func (s *sessionManager) credentialsMatch(username, password string) bool {
-	expectedUser := sha256.Sum256([]byte(s.username))
 	actualUser := sha256.Sum256([]byte(username))
-	expectedPassword := sha256.Sum256([]byte(s.password))
 	actualPassword := sha256.Sum256([]byte(password))
-	return subtle.ConstantTimeCompare(expectedUser[:], actualUser[:]) == 1 &&
-		subtle.ConstantTimeCompare(expectedPassword[:], actualPassword[:]) == 1
+	return subtle.ConstantTimeCompare(s.usernameHash[:], actualUser[:]) == 1 &&
+		subtle.ConstantTimeCompare(s.passwordHash[:], actualPassword[:]) == 1
 }
 
 func (s *sessionManager) issue(w http.ResponseWriter) error {
@@ -107,22 +107,22 @@ func (s *sessionManager) authenticated(r *http.Request) bool {
 }
 
 func (s *sessionManager) verify(token string) (sessionClaims, error) {
-	parts := strings.Split(token, ".")
-	if len(parts) != 2 {
+	payloadPart, signaturePart, found := strings.Cut(token, ".")
+	if !found {
 		return sessionClaims{}, errInvalidSession
 	}
 
-	providedSignature, err := base64.RawURLEncoding.DecodeString(parts[1])
+	providedSignature, err := base64.RawURLEncoding.DecodeString(signaturePart)
 	if err != nil {
 		return sessionClaims{}, errInvalidSession
 	}
 	mac := hmac.New(sha256.New, s.secret)
-	mac.Write([]byte(parts[0]))
+	_, _ = mac.Write([]byte(payloadPart))
 	if !hmac.Equal(providedSignature, mac.Sum(nil)) {
 		return sessionClaims{}, errInvalidSession
 	}
 
-	payload, err := base64.RawURLEncoding.DecodeString(parts[0])
+	payload, err := base64.RawURLEncoding.DecodeString(payloadPart)
 	if err != nil {
 		return sessionClaims{}, errInvalidSession
 	}

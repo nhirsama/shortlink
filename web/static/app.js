@@ -8,6 +8,7 @@
   const linkDialog = $('#link-dialog');
   const qrDialog = $('#qr-dialog');
   const linkForm = $('#link-form');
+  const dateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
   const api = async (path, options = {}) => {
     const response = await fetch(path, {
@@ -26,7 +27,41 @@
 
   const formatDate = (value) => {
     if (!value) return '—';
-    return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
+    return dateFormatter.format(new Date(value));
+  };
+
+  const copyText = async (value) => {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return;
+    }
+    const input = document.createElement('textarea');
+    input.value = value;
+    input.setAttribute('readonly', '');
+    input.style.position = 'fixed';
+    input.style.opacity = '0';
+    document.body.append(input);
+    input.select();
+    const copied = document.execCommand('copy');
+    input.remove();
+    if (!copied) throw new Error('copy failed');
+  };
+
+  const copyShortLink = async (link, button) => {
+    try {
+      await copyText(link.short_url);
+      button.classList.add('is-copied');
+      button.title = '已复制';
+      button.setAttribute('aria-label', '完整短链接已复制');
+      window.setTimeout(() => {
+        if (!button.isConnected) return;
+        button.classList.remove('is-copied');
+        button.title = '复制完整链接';
+        button.setAttribute('aria-label', '复制完整链接');
+      }, 1600);
+    } catch {
+      window.prompt('请复制完整链接', link.short_url);
+    }
   };
 
   const showForm = (link = null) => {
@@ -56,7 +91,7 @@
   const render = () => {
     const query = $('#search-input').value.trim().toLowerCase();
     const visible = state.links.filter((link) => `${link.code} ${link.target_url}`.toLowerCase().includes(query));
-    linksBody.replaceChildren();
+    const rows = document.createDocumentFragment();
     visible.forEach((link) => {
       const row = document.createElement('tr');
       row.innerHTML = `
@@ -72,7 +107,18 @@
       shortLink.rel = 'noreferrer';
       shortLink.textContent = link.code;
       shortLink.className = 'short-code';
-      linkCell.append(shortLink);
+      const linkContent = document.createElement('div');
+      linkContent.className = 'link-cell-content';
+      const copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.className = 'copy-icon-button';
+      copyButton.dataset.action = 'copy';
+      copyButton.dataset.code = link.code;
+      copyButton.title = '复制完整链接';
+      copyButton.setAttribute('aria-label', '复制完整链接');
+      copyButton.innerHTML = '<span class="copy-icon" aria-hidden="true"></span>';
+      linkContent.append(shortLink, copyButton);
+      linkCell.append(linkContent);
 
       const targetCell = row.querySelector('.target-cell');
       const targetLink = document.createElement('a');
@@ -90,15 +136,13 @@
       row.querySelector('.date-cell').textContent = formatDate(link.updated_at);
 
       const actions = row.querySelector('.actions-cell');
-      const qrButton = actionButton('二维码', 'button-quiet');
-      qrButton.addEventListener('click', () => showQR(link));
-      const editButton = actionButton('编辑', 'button-quiet');
-      editButton.addEventListener('click', () => showForm(link));
-      const deleteButton = actionButton('删除', 'button-danger-quiet');
-      deleteButton.addEventListener('click', () => removeLink(link));
+      const qrButton = actionButton('二维码', 'button-quiet', 'qr', link.code);
+      const editButton = actionButton('编辑', 'button-quiet', 'edit', link.code);
+      const deleteButton = actionButton('删除', 'button-danger-quiet', 'delete', link.code);
       actions.append(qrButton, editButton, deleteButton);
-      linksBody.append(row);
+      rows.append(row);
     });
+    linksBody.replaceChildren(rows);
     linkCount.textContent = `${state.links.length} 条链接`;
     emptyState.hidden = state.links.length !== 0 || query !== '';
     if (query && visible.length === 0) {
@@ -109,11 +153,13 @@
     }
   };
 
-  const actionButton = (label, className) => {
+  const actionButton = (label, className, action, code) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `button ${className} button-small`;
     button.textContent = label;
+    button.dataset.action = action;
+    button.dataset.code = code;
     return button;
   };
 
@@ -149,14 +195,19 @@
     submit.disabled = true;
     $('#form-error').hidden = true;
     try {
-      const path = state.editingCode ? `/api/links/${encodeURIComponent(state.editingCode)}` : '/api/links';
+      const editingCode = state.editingCode;
+      const isEditing = editingCode !== null;
+      const path = isEditing ? `/api/links/${encodeURIComponent(editingCode)}` : '/api/links';
       const data = await api(path, {
-        method: state.editingCode ? 'PUT' : 'POST',
+        method: isEditing ? 'PUT' : 'POST',
         body: JSON.stringify({ target_url: targetUrl, enabled }),
       });
+      state.links = isEditing
+        ? state.links.map((link) => link.code === editingCode ? data : link)
+        : [data, ...state.links].slice(0, 200);
       linkDialog.close();
-      await loadLinks();
-      if (!state.editingCode) showQR(data);
+      render();
+      if (!isEditing) showQR(data);
     } catch (error) {
       $('#form-error').hidden = false;
       $('#form-error').textContent = error.message;
@@ -168,6 +219,15 @@
   $('#new-link-button').addEventListener('click', () => showForm());
   document.querySelector('[data-empty-create]').addEventListener('click', () => showForm());
   $('#search-input').addEventListener('input', render);
+  linksBody.addEventListener('click', (event) => {
+    const button = event.target.closest?.('button[data-action]');
+    const link = state.links.find((item) => item.code === button?.dataset.code);
+    if (!button || !link) return;
+    if (button.dataset.action === 'copy') copyShortLink(link, button);
+    if (button.dataset.action === 'qr') showQR(link);
+    if (button.dataset.action === 'edit') showForm(link);
+    if (button.dataset.action === 'delete') removeLink(link);
+  });
   document.querySelectorAll('[data-close-dialog]').forEach((button) => button.addEventListener('click', () => linkDialog.close()));
   document.querySelector('[data-close-qr]').addEventListener('click', () => qrDialog.close());
   document.querySelectorAll('.dialog').forEach((dialog) => dialog.addEventListener('click', (event) => {
@@ -175,7 +235,7 @@
   }));
   $('#copy-link').addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(state.resultUrl);
+      await copyText(state.resultUrl);
       $('#copy-feedback').textContent = '已复制';
     } catch {
       $('#copy-feedback').textContent = '请手动复制链接';
