@@ -118,7 +118,10 @@ func NewHandler(cfg Config, store *Store, logger *slog.Logger) (http.Handler, er
 
 	mux.HandleFunc("GET /{code}", s.redirect)
 
-	handler := s.recoverMiddleware(s.securityHeaders(s.globalRateLimit(s.logRequests(s.proxyRoute(s.primaryDomainRouter(mux))))))
+	// Normalize trusted internal proxy requests before rate limiting and normal
+	// routing. This makes proxied static assets follow the same route as a
+	// direct request to the original custom domain.
+	handler := s.recoverMiddleware(s.securityHeaders(s.logRequests(s.proxyRoute(s.globalRateLimit(s.primaryDomainRouter(mux))))))
 	return handler, nil
 }
 
@@ -283,9 +286,19 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 		started := time.Now()
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(recorder, r)
-		s.logger.Info("http request", "method", r.Method, "host", r.Host,
-			"routing_host", s.routingHost(r), "path", r.URL.Path,
-			"status", recorder.status, "duration_ms", time.Since(started).Milliseconds())
+		host := r.Host
+		path := r.URL.Path
+		if proxy, ok := r.Context().Value(proxyRouteContextKey{}).(proxyRouteContext); ok {
+			host = proxy.IngressHost
+			path = proxy.IngressPath
+			s.logger.Info("http request", "method", r.Method, "host", host,
+				"routing_host", s.routingHost(r), "path", path, "routing_path", r.URL.Path,
+				"status", recorder.status, "duration_ms", time.Since(started).Milliseconds())
+			return
+		}
+		s.logger.Info("http request", "method", r.Method, "host", host,
+			"routing_host", s.routingHost(r), "path", path, "status", recorder.status,
+			"duration_ms", time.Since(started).Milliseconds())
 	})
 }
 

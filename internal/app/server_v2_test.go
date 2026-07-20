@@ -250,6 +250,29 @@ func TestPrimaryDomainRestrictsOtherHostsToShortLinks(t *testing.T) {
 		t.Fatalf("proxy route edge cache control = %q, want cacheable", got)
 	}
 
+	request = httptestRequestWithHost(http.MethodGet,
+		"https://main.test"+proxyRoutePath("links.test", "/static/app.css"), "main.test")
+	request.RemoteAddr = "10.0.0.4:41234"
+	request.Header.Set("CF-Connecting-IP", "203.0.113.10")
+	recorder = httptestRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), ":root") {
+		t.Fatalf("proxy route static asset status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Cloudflare-CDN-Cache-Control"); !strings.HasPrefix(got, "public, max-age=") {
+		t.Fatalf("proxy route static edge cache control = %q, want cacheable", got)
+	}
+
+	request = httptestRequestWithHost(http.MethodGet,
+		"https://main.test"+proxyRoutePath("links.test", "/favicon.ico"), "main.test")
+	request.RemoteAddr = "10.0.0.4:41234"
+	request.Header.Set("CF-Connecting-IP", "203.0.113.10")
+	recorder = httptestRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusTemporaryRedirect || recorder.Header().Get("Location") != "/static/favicon.svg?v="+assetVersion {
+		t.Fatalf("proxy route favicon status=%d location=%q", recorder.Code, recorder.Header().Get("Location"))
+	}
+
 	request = httptestRequestWithHost(http.MethodGet, "https://main.test"+proxyPath, "main.test")
 	request.RemoteAddr = "198.51.100.5:41234"
 	request.Header.Set("CF-Connecting-IP", "203.0.113.10")

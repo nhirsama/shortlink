@@ -139,6 +139,8 @@ reverse_proxy https://main.example.com {
 
 例如公开请求 `https://go.example.net/AbCd1234` 会以 `https://main.example.com/_shortlink_proxy/go.example.net/AbCd1234` 回源，但浏览器地址不会变化。管理员需要在“设置 → 边缘缓存 → 可信回源代理”中填写 Caddy 对 Cloudflare 的公网出口 IP，例如 `203.0.113.10/32`。空白名单会禁用整个内部路径。
 
+应用会先校验内部路径的请求来源，再把请求的 `Host` 和路径恢复为原始自定义域名请求，然后进入正常路由；短链、404 页面、`/static/` 资源和 `/favicon.ico` 因此使用同一套处理流程。拒绝访问时日志中的 `proxy route denied` 会带有 `reason`、TCP 对端地址和 Cloudflare 转发地址，便于核对两层可信代理配置。
+
 `TRUSTED_PROXY_CIDRS` 至少填写直接连接 Go 服务的 `cloudflared` 地址或 Docker 子网，例如 `127.0.0.1/32`。如果需要沿 `X-Forwarded-For` 继续取得 Caddy 前面的真实访客 IP，也把 Caddy 出口 IP 加入该环境变量。数据库白名单仍必须单独填写 Caddy 出口 IP，它控制的是内部路径访问权限。
 
 Cloudflare 主域名 Zone 还需要：

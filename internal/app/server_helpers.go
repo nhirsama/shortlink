@@ -18,6 +18,13 @@ const proxyRoutePrefix = "/_shortlink_proxy/"
 
 type routingHostContextKey struct{}
 
+type proxyRouteContextKey struct{}
+
+type proxyRouteContext struct {
+	IngressHost string
+	IngressPath string
+}
+
 func (s *server) globalRateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/static/") || r.URL.Path == "/healthz" || r.URL.Path == "/favicon.ico" {
@@ -91,10 +98,10 @@ func splitProxyRoutePath(path string) (host, originalPath string, matched bool, 
 	return canonicalHostKey(host), originalPath, true, nil
 }
 
-func (s *server) proxyRouteAllowed(r *http.Request) bool {
+func (s *server) proxyRouteAllowed(r *http.Request) (bool, string) {
 	allowed := s.runtimeSettings().ProxyRouteAllowedCIDRs
 	if len(allowed) == 0 {
-		return false
+		return false, "allowlist_empty"
 	}
 	contains := func(raw string) bool {
 		address, err := parseRequestAddress(raw)
@@ -111,21 +118,27 @@ func (s *server) proxyRouteAllowed(r *http.Request) bool {
 
 	peer, err := parseRequestAddress(r.RemoteAddr)
 	if err != nil {
-		return false
+		return false, "invalid_peer_address"
 	}
 	if contains(peer.String()) {
-		return true
+		return true, "direct_peer"
 	}
 	if s.clientIPs == nil || !s.clientIPs.isTrustedProxy(peer) {
-		return false
+		return false, "untrusted_forwarding_peer"
 	}
 
 	connectingValues := r.Header.Values("CF-Connecting-IP")
 	if len(connectingValues) == 1 && contains(connectingValues[0]) {
-		return true
+		return true, "cf_connecting_ip"
 	}
 	forwarded, valid := parseForwardedFor(r.Header.Values("X-Forwarded-For"))
-	return valid && len(forwarded) > 0 && contains(forwarded[len(forwarded)-1].String())
+	if !valid {
+		return false, "invalid_x_forwarded_for"
+	}
+	if len(forwarded) > 0 && contains(forwarded[len(forwarded)-1].String()) {
+		return true, "x_forwarded_for"
+	}
+	return false, "forwarded_source_not_allowed"
 }
 
 func (s *server) proxyRoute(next http.Handler) http.Handler {
@@ -135,16 +148,38 @@ func (s *server) proxyRoute(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if err != nil || !s.proxyRouteAllowed(r) {
+		allowed, denialReason := s.proxyRouteAllowed(r)
+		if err != nil || !allowed {
+			if err != nil {
+				denialReason = "invalid_proxy_path"
+			}
+			s.logger.Warn("proxy route denied",
+				"reason", denialReason,
+				"remote_addr", r.RemoteAddr,
+				"cf_connecting_ip", r.Header.Get("CF-Connecting-IP"),
+				"x_forwarded_for", r.Header.Get("X-Forwarded-For"),
+				"path", r.URL.Path,
+			)
 			s.publicNotFound(w)
 			return
 		}
 
 		ctx := context.WithValue(r.Context(), routingHostContextKey{}, host)
+		ctx = context.WithValue(ctx, proxyRouteContextKey{}, proxyRouteContext{
+			IngressHost: r.Host,
+			IngressPath: r.URL.Path,
+		})
 		proxied := r.Clone(ctx)
+		// The rest of the application routes by r.Host. Keep the original
+		// hostname there instead of requiring each handler to know about the
+		// internal cache path.
+		proxied.Host = host
 		requestURL := *r.URL
 		requestURL.Path = originalPath
 		requestURL.RawPath = ""
+		if requestURL.Host != "" {
+			requestURL.Host = host
+		}
 		proxied.URL = &requestURL
 		proxied.RequestURI = originalPath
 		if requestURL.RawQuery != "" {
@@ -162,7 +197,8 @@ func (s *server) primaryDomainRouter(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(r.URL.Path, "/static/") {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+			(strings.HasPrefix(r.URL.Path, "/static/") || r.URL.Path == "/favicon.ico") {
 			next.ServeHTTP(w, r)
 			return
 		}
