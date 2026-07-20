@@ -841,6 +841,7 @@
       $('#rate-limit-write').value = settings.rate_limit_write_per_minute ?? '';
       $('#cleanup-hour').value = settings.cleanup_hour ?? 0;
       $('#cloudflare-edge-ttl').value = settings.cloudflare_edge_ttl_seconds ?? 300;
+      $('#proxy-route-allowed-cidrs').value = settings.proxy_route_allowed_cidrs ?? '';
       state.settingsLoaded = true;
       $('#settings-error').hidden = true;
     } catch (error) {
@@ -868,6 +869,7 @@
       rate_limit_write_per_minute: Number($('#rate-limit-write').value),
       cleanup_hour: Number($('#cleanup-hour').value),
       cloudflare_edge_ttl_seconds: Number($('#cloudflare-edge-ttl').value),
+      proxy_route_allowed_cidrs: $('#proxy-route-allowed-cidrs').value.trim(),
     };
     try {
       await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify(payload) });

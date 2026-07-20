@@ -183,6 +183,9 @@ func (s *server) purgeDomainLinks(domainID int64) {
 			if linkURL := s.shortURL(link); linkURL != "" {
 				urlsByZone[link.DomainCloudflareZoneID] = append(urlsByZone[link.DomainCloudflareZoneID], linkURL)
 			}
+			if zoneID, cacheURL := s.proxyCacheURL(link); cacheURL != "" {
+				urlsByZone[zoneID] = append(urlsByZone[zoneID], cacheURL)
+			}
 			if link.ID > afterID {
 				afterID = link.ID
 			}
@@ -287,6 +290,7 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		settingLinkCreateRatePerMinute: true, settingWriteRatePerMinute: true,
 		settingCleanupHour:              true,
 		settingCloudflareEdgeTTLSeconds: true,
+		settingProxyRouteAllowedCIDRs:   true,
 	}
 	values := make(map[string]string, len(raw))
 	for key, value := range raw {
@@ -301,6 +305,20 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			values[key] = strconv.FormatBool(parsed)
+			continue
+		}
+		if key == settingProxyRouteAllowedCIDRs {
+			var parsed string
+			if err := json.Unmarshal(value, &parsed); err != nil {
+				writeAPIError(w, http.StatusBadRequest, "invalid_setting", "可信代理地址必须是字符串")
+				return
+			}
+			normalized, _, err := normalizeProxyRouteAllowedCIDRs(parsed)
+			if err != nil {
+				writeAPIError(w, http.StatusBadRequest, "invalid_setting", "可信代理 IP 或 CIDR 格式无效")
+				return
+			}
+			values[key] = normalized
 			continue
 		}
 		var parsed int

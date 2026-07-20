@@ -44,3 +44,30 @@ func TestValidShortCode(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitProxyRoutePath(t *testing.T) {
+	host, path, matched, err := splitProxyRoutePath("/_shortlink_proxy/GO.EXAMPLE.TEST/AbCd1234")
+	if err != nil || !matched || host != "go.example.test" || path != "/AbCd1234" {
+		t.Fatalf("split proxy route = (%q, %q, %t, %v)", host, path, matched, err)
+	}
+	if _, _, matched, err := splitProxyRoutePath("/AbCd1234"); matched || err != nil {
+		t.Fatalf("ordinary path = (matched %t, %v)", matched, err)
+	}
+	if _, _, matched, err := splitProxyRoutePath("/_shortlink_proxy/missing-path"); !matched || err == nil {
+		t.Fatalf("malformed proxy route = (matched %t, %v)", matched, err)
+	}
+}
+
+func TestProxyCacheURLUsesPrimaryDomainCacheKey(t *testing.T) {
+	s := &server{primary: &Domain{
+		BaseURL: "https://main.example.test", HostKey: "main.example.test",
+		CloudflareZoneID: "main-zone",
+	}}
+	zoneID, cacheURL := s.proxyCacheURL(Link{DomainHostKey: "go.example.test", Code: "AbCd1234"})
+	if zoneID != "main-zone" || cacheURL != "https://main.example.test/_shortlink_proxy/go.example.test/AbCd1234" {
+		t.Fatalf("proxy cache target = (%q, %q)", zoneID, cacheURL)
+	}
+	if zoneID, cacheURL := s.proxyCacheURL(Link{DomainHostKey: "main.example.test", Code: "AbCd1234"}); zoneID != "" || cacheURL != "" {
+		t.Fatalf("primary-domain proxy cache target = (%q, %q)", zoneID, cacheURL)
+	}
+}

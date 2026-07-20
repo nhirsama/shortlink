@@ -1,9 +1,27 @@
 package app
 
 import (
+	"net/netip"
 	"testing"
 	"time"
 )
+
+func TestNormalizeProxyRouteAllowedCIDRs(t *testing.T) {
+	normalized, prefixes, err := normalizeProxyRouteAllowedCIDRs("203.0.113.10, 2001:db8::/64\n203.0.113.10/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if normalized != "203.0.113.10/32,2001:db8::/64" {
+		t.Fatalf("normalized CIDRs = %q", normalized)
+	}
+	if len(prefixes) != 2 || !prefixes[0].Contains(netip.MustParseAddr("203.0.113.10")) ||
+		!prefixes[1].Contains(netip.MustParseAddr("2001:db8::1")) {
+		t.Fatalf("parsed CIDRs = %v", prefixes)
+	}
+	if _, _, err := normalizeProxyRouteAllowedCIDRs("not-an-address"); err == nil {
+		t.Fatal("invalid proxy route address was accepted")
+	}
+}
 
 func TestCleanupDueUsesConfiguredHourAndLocalCalendarDay(t *testing.T) {
 	location := time.FixedZone("test-local", 9*60*60)

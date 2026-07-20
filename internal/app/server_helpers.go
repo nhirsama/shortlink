@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+const proxyRoutePrefix = "/_shortlink_proxy/"
+
+type routingHostContextKey struct{}
+
 func (s *server) globalRateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/static/") || r.URL.Path == "/healthz" || r.URL.Path == "/favicon.ico" {
@@ -60,10 +64,101 @@ func (s *server) currentPrimaryDomain() (Domain, bool) {
 	return *s.primary, true
 }
 
+func (s *server) routingHost(r *http.Request) string {
+	if host, ok := r.Context().Value(routingHostContextKey{}).(string); ok && host != "" {
+		return host
+	}
+	return r.Host
+}
+
+func splitProxyRoutePath(path string) (host, originalPath string, matched bool, err error) {
+	if !strings.HasPrefix(path, proxyRoutePrefix) {
+		return "", "", false, nil
+	}
+	remainder := strings.TrimPrefix(path, proxyRoutePrefix)
+	separator := strings.IndexByte(remainder, '/')
+	if separator <= 0 {
+		return "", "", true, ErrInvalidDomain
+	}
+	host, err = normalizeHost(remainder[:separator])
+	if err != nil {
+		return "", "", true, err
+	}
+	originalPath = remainder[separator:]
+	if originalPath == "" {
+		originalPath = "/"
+	}
+	return canonicalHostKey(host), originalPath, true, nil
+}
+
+func (s *server) proxyRouteAllowed(r *http.Request) bool {
+	allowed := s.runtimeSettings().ProxyRouteAllowedCIDRs
+	if len(allowed) == 0 {
+		return false
+	}
+	contains := func(raw string) bool {
+		address, err := parseRequestAddress(raw)
+		if err != nil {
+			return false
+		}
+		for _, prefix := range allowed {
+			if prefix.Contains(address) {
+				return true
+			}
+		}
+		return false
+	}
+
+	peer, err := parseRequestAddress(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	if contains(peer.String()) {
+		return true
+	}
+	if s.clientIPs == nil || !s.clientIPs.isTrustedProxy(peer) {
+		return false
+	}
+
+	connectingValues := r.Header.Values("CF-Connecting-IP")
+	if len(connectingValues) == 1 && contains(connectingValues[0]) {
+		return true
+	}
+	forwarded, valid := parseForwardedFor(r.Header.Values("X-Forwarded-For"))
+	return valid && len(forwarded) > 0 && contains(forwarded[len(forwarded)-1].String())
+}
+
+func (s *server) proxyRoute(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, originalPath, matched, err := splitProxyRoutePath(r.URL.Path)
+		if !matched {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if err != nil || !s.proxyRouteAllowed(r) {
+			s.publicNotFound(w)
+			return
+		}
+
+		ctx := context.WithValue(r.Context(), routingHostContextKey{}, host)
+		proxied := r.Clone(ctx)
+		requestURL := *r.URL
+		requestURL.Path = originalPath
+		requestURL.RawPath = ""
+		proxied.URL = &requestURL
+		proxied.RequestURI = originalPath
+		if requestURL.RawQuery != "" {
+			proxied.RequestURI += "?" + requestURL.RawQuery
+		}
+		*r = *proxied
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *server) primaryDomainRouter(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		primary, configured := s.currentPrimaryDomain()
-		if !configured || canonicalHostKey(r.Host) == canonicalHostKey(primary.HostKey) {
+		if !configured || canonicalHostKey(s.routingHost(r)) == canonicalHostKey(primary.HostKey) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -247,9 +342,28 @@ func (s *server) purge(r *http.Request, zoneID string, urls ...string) {
 	}
 }
 
-func (s *server) purgeLink(r *http.Request, link Link) {
-	if linkURL := s.shortURL(link); linkURL != "" {
-		s.purge(r, link.DomainCloudflareZoneID, linkURL)
+func (s *server) purgeLinks(r *http.Request, links ...Link) {
+	urlsByZone := make(map[string]map[string]bool)
+	add := func(zoneID, linkURL string) {
+		if linkURL == "" {
+			return
+		}
+		if urlsByZone[zoneID] == nil {
+			urlsByZone[zoneID] = make(map[string]bool)
+		}
+		urlsByZone[zoneID][linkURL] = true
+	}
+	for _, link := range links {
+		add(link.DomainCloudflareZoneID, s.shortURL(link))
+		zoneID, cacheURL := s.proxyCacheURL(link)
+		add(zoneID, cacheURL)
+	}
+	for zoneID, urlSet := range urlsByZone {
+		urls := make([]string, 0, len(urlSet))
+		for linkURL := range urlSet {
+			urls = append(urls, linkURL)
+		}
+		s.purge(r, zoneID, urls...)
 	}
 }
 
@@ -340,6 +454,23 @@ func (s *server) shortURL(link Link) string {
 	return strings.TrimRight(link.DomainBaseURL, "/") + "/" + link.Code
 }
 
+func proxyRoutePath(host, originalPath string) string {
+	if !strings.HasPrefix(originalPath, "/") {
+		originalPath = "/" + originalPath
+	}
+	return proxyRoutePrefix + canonicalHostKey(host) + originalPath
+}
+
+func (s *server) proxyCacheURL(link Link) (zoneID, cacheURL string) {
+	primary, configured := s.currentPrimaryDomain()
+	if !configured || primary.CloudflareZoneID == "" || link.DomainHostKey == "" || link.Code == "" ||
+		canonicalHostKey(link.DomainHostKey) == canonicalHostKey(primary.HostKey) {
+		return "", ""
+	}
+	return primary.CloudflareZoneID, strings.TrimRight(primary.BaseURL, "/") +
+		proxyRoutePath(link.DomainHostKey, "/"+link.Code)
+}
+
 type linkResponse struct {
 	Link
 	ShortURL  string `json:"short_url"`
@@ -362,7 +493,7 @@ func (s *server) redirect(w http.ResponseWriter, r *http.Request) {
 		s.publicNotFound(w)
 		return
 	}
-	link, err := s.store.GetLinkByHost(r.Context(), r.Host, code)
+	link, err := s.store.GetLinkByHost(r.Context(), s.routingHost(r), code)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		s.publicNotFound(w)

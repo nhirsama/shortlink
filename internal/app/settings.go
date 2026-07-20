@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -18,6 +20,7 @@ const (
 	settingWriteRatePerMinute       = "rate_limit_write_per_minute"
 	settingCleanupHour              = "cleanup_hour"
 	settingCloudflareEdgeTTLSeconds = "cloudflare_edge_ttl_seconds"
+	settingProxyRouteAllowedCIDRs   = "proxy_route_allowed_cidrs"
 	defaultGlobalRatePerMinute      = 120
 	defaultLoginRatePerMinute       = 5
 	defaultRegisterRatePerHour      = 5
@@ -36,6 +39,8 @@ type runtimeSettings struct {
 	WriteRatePerMinute      int
 	CleanupHour             int
 	CloudflareEdgeTTL       time.Duration
+	ProxyRouteAllowedCIDRs  []netip.Prefix
+	ProxyRouteAllowedRaw    string
 }
 
 func defaultRuntimeSettings() runtimeSettings {
@@ -94,8 +99,52 @@ func (s *runtimeSettings) set(key, value string) error {
 			return err
 		}
 		s.CloudflareEdgeTTL = time.Duration(seconds) * time.Second
+	case settingProxyRouteAllowedCIDRs:
+		normalized, prefixes, err := normalizeProxyRouteAllowedCIDRs(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		s.ProxyRouteAllowedRaw = normalized
+		s.ProxyRouteAllowedCIDRs = prefixes
 	}
 	return nil
+}
+
+func normalizeProxyRouteAllowedCIDRs(raw string) (string, []netip.Prefix, error) {
+	if len(raw) > 4096 {
+		return "", nil, errors.New("proxy route CIDR list is too long")
+	}
+	values := strings.FieldsFunc(raw, func(character rune) bool {
+		return character == ',' || character == '\n' || character == '\r' ||
+			character == '\t' || character == ' '
+	})
+	if len(values) > 64 {
+		return "", nil, errors.New("proxy route CIDR list contains too many entries")
+	}
+
+	prefixes := make([]netip.Prefix, 0, len(values))
+	normalized := make([]string, 0, len(values))
+	seen := make(map[string]bool, len(values))
+	for _, value := range values {
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil {
+			address, addressErr := netip.ParseAddr(value)
+			if addressErr != nil {
+				return "", nil, fmt.Errorf("parse %q: %w", value, err)
+			}
+			address = address.Unmap().WithZone("")
+			prefix = netip.PrefixFrom(address, address.BitLen())
+		}
+		prefix = prefix.Masked()
+		key := prefix.String()
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		prefixes = append(prefixes, prefix)
+		normalized = append(normalized, key)
+	}
+	return strings.Join(normalized, ","), prefixes, nil
 }
 
 func setRateSetting(key, value string, destination *int) error {
@@ -127,6 +176,11 @@ func (s runtimeSettings) validate() error {
 	if s.CloudflareEdgeTTL < 0 || s.CloudflareEdgeTTL > 24*time.Hour {
 		return errors.New("Cloudflare edge TTL is invalid")
 	}
+	for _, prefix := range s.ProxyRouteAllowedCIDRs {
+		if !prefix.IsValid() {
+			return errors.New("proxy route CIDR is invalid")
+		}
+	}
 	return nil
 }
 
@@ -157,6 +211,7 @@ func settingValuesFromRuntime(settings runtimeSettings) map[string]string {
 		settingWriteRatePerMinute:       strconv.Itoa(settings.WriteRatePerMinute),
 		settingCleanupHour:              strconv.Itoa(settings.CleanupHour),
 		settingCloudflareEdgeTTLSeconds: strconv.Itoa(int(settings.CloudflareEdgeTTL.Seconds())),
+		settingProxyRouteAllowedCIDRs:   settings.ProxyRouteAllowedRaw,
 	}
 }
 

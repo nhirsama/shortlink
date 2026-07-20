@@ -62,6 +62,7 @@ rate_limit_link_create_per_minute
 rate_limit_write_per_minute
 cleanup_hour
 cloudflare_edge_ttl_seconds
+proxy_route_allowed_cidrs
 ```
 
 限速按客户端 IP、用户和接口类别使用并发安全 token bucket；达到限制返回 `429` 和 `Retry-After`。客户端 IP 默认只使用 TCP 对端地址，只有 `TRUSTED_PROXY_CIDRS` 中的反向代理才能提供 `X-Forwarded-For`。不要直接信任用户提交的 `CF-Connecting-IP`。
@@ -124,6 +125,28 @@ docker run --rm -p 8080:8080 -v "$PWD/data:/app/data" --env-file .env shortlink
 ```
 
 反向代理负责 HTTPS、连接数和带宽级限制；Go 进程同时提供接口级限速。SQLite 使用 WAL，备份时建议短暂停止服务后复制数据库，或使用 SQLite 在线备份工具。
+
+### 经主域名回源自定义域名
+
+自定义域名必须由 Caddy 再经过 Cloudflare 主域名回源时，把原始域名写入内部路径，让 Cloudflare 的默认缓存键按域名隔离：
+
+```caddyfile
+rewrite * /_shortlink_proxy/{http.request.host}{uri}
+reverse_proxy https://main.example.com {
+    header_up Host main.example.com
+}
+```
+
+例如公开请求 `https://go.example.net/AbCd1234` 会以 `https://main.example.com/_shortlink_proxy/go.example.net/AbCd1234` 回源，但浏览器地址不会变化。管理员需要在“设置 → 边缘缓存 → 可信回源代理”中填写 Caddy 对 Cloudflare 的公网出口 IP，例如 `203.0.113.10/32`。空白名单会禁用整个内部路径。
+
+`TRUSTED_PROXY_CIDRS` 至少填写直接连接 Go 服务的 `cloudflared` 地址或 Docker 子网，例如 `127.0.0.1/32`。如果需要沿 `X-Forwarded-For` 继续取得 Caddy 前面的真实访客 IP，也把 Caddy 出口 IP 加入该环境变量。数据库白名单仍必须单独填写 Caddy 出口 IP，它控制的是内部路径访问权限。
+
+Cloudflare 主域名 Zone 还需要：
+
+- WAF 自定义规则：当路径以 `/_shortlink_proxy/` 开头且 `ip.src` 不在 Caddy 出口 IP 集合中时阻止请求。示例表达式为 `starts_with(http.request.uri.path, "/_shortlink_proxy/") and not ip.src in {203.0.113.10}`。WAF 在缓存前执行，防止非可信来源直接读取已缓存响应。
+- Cache Rule：匹配 `starts_with(http.request.uri.path, "/_shortlink_proxy/")`，设置 Eligible for cache，并遵循源站的 `Cloudflare-CDN-Cache-Control`。完整路径包含原始域名，不同域名不会共用缓存键。
+
+主域名记录中的 Cloudflare Zone ID 用于更新、删除链接或域名时精确清理内部缓存 URL。部署该版本后应先清理一次主域名 Zone 的旧缓存。
 
 ## 检查
 

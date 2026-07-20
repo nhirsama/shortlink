@@ -255,6 +255,13 @@
               </span>
               <span class="number-input"><input id="cloudflare-edge-ttl" type="number" min="0" max="86400" required><span>秒</span></span>
             </label>
+            <label class="settings-row text-setting">
+              <span>
+                <strong>可信回源代理</strong>
+                <small>仅这些 IP 或 CIDR 可以使用内部缓存路径，多个值使用逗号分隔</small>
+              </span>
+              <input id="proxy-route-allowed-cidrs" type="text" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="203.0.113.10/32">
+            </label>
           </section>
           <div class="settings-actions">
             <span id="settings-feedback" class="form-feedback" role="status"></span>

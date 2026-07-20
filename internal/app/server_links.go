@@ -172,14 +172,7 @@ func (s *server) updateLink(w http.ResponseWriter, r *http.Request) {
 		s.handleStoreAPIError(w, "update link", err)
 		return
 	}
-	oldURL := s.shortURL(current)
-	newURL := s.shortURL(updated)
-	if oldURL != "" {
-		s.purge(r, current.DomainCloudflareZoneID, oldURL)
-	}
-	if newURL != "" && newURL != oldURL {
-		s.purge(r, updated.DomainCloudflareZoneID, newURL)
-	}
+	s.purgeLinks(r, current, updated)
 	writeJSON(w, http.StatusOK, s.toResponse(updated))
 }
 
@@ -201,9 +194,7 @@ func (s *server) deleteLink(w http.ResponseWriter, r *http.Request) {
 		s.handleStoreAPIError(w, "delete link", err)
 		return
 	}
-	if oldURL := s.shortURL(current); oldURL != "" {
-		s.purge(r, current.DomainCloudflareZoneID, oldURL)
-	}
+	s.purgeLinks(r, current)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -138,7 +139,7 @@ func TestRegistrationDomainPermissionsAndExpiry(t *testing.T) {
 	}
 	response.Body.Close()
 
-	settingsBody := `{"registration_enabled":false,"rate_limit_global_per_minute":0,"rate_limit_login_per_minute":0,"rate_limit_register_per_hour":0,"rate_limit_link_create_per_minute":0,"rate_limit_write_per_minute":0,"cleanup_hour":0,"cloudflare_edge_ttl_seconds":600}`
+	settingsBody := `{"registration_enabled":false,"rate_limit_global_per_minute":0,"rate_limit_login_per_minute":0,"rate_limit_register_per_hour":0,"rate_limit_link_create_per_minute":0,"rate_limit_write_per_minute":0,"cleanup_hour":0,"cloudflare_edge_ttl_seconds":600,"proxy_route_allowed_cidrs":"203.0.113.10"}`
 	response = perform(t, handler, http.MethodPut, "/api/admin/settings", strings.NewReader(settingsBody), "application/json", adminCookie)
 	if response.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(response.Body)
@@ -180,7 +181,11 @@ func TestRegistrationDomainPermissionsAndExpiry(t *testing.T) {
 
 func TestPrimaryDomainRestrictsOtherHostsToShortLinks(t *testing.T) {
 	store := testStore(t)
+	if _, err := store.UpdateSetting(context.Background(), settingProxyRouteAllowedCIDRs, "203.0.113.10/32"); err != nil {
+		t.Fatal(err)
+	}
 	cfg := testConfig(storePath(t))
+	cfg.TrustedProxyCIDRs = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
 	handler, err := NewHandler(cfg, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -230,6 +235,38 @@ func TestPrimaryDomainRestrictsOtherHostsToShortLinks(t *testing.T) {
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusFound || recorder.Header().Get("Location") != "https://target.test/existing" {
 		t.Fatalf("existing short link status=%d location=%q body=%s", recorder.Code, recorder.Header().Get("Location"), recorder.Body.String())
+	}
+
+	proxyPath := proxyRoutePath("links.test", "/"+link.Code)
+	request = httptestRequestWithHost(http.MethodGet, "https://main.test"+proxyPath, "main.test")
+	request.RemoteAddr = "10.0.0.4:41234"
+	request.Header.Set("CF-Connecting-IP", "203.0.113.10")
+	recorder = httptestRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusFound || recorder.Header().Get("Location") != "https://target.test/existing" {
+		t.Fatalf("proxy route status=%d location=%q body=%s", recorder.Code, recorder.Header().Get("Location"), recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Cloudflare-CDN-Cache-Control"); !strings.HasPrefix(got, "public, max-age=") {
+		t.Fatalf("proxy route edge cache control = %q, want cacheable", got)
+	}
+
+	request = httptestRequestWithHost(http.MethodGet, "https://main.test"+proxyPath, "main.test")
+	request.RemoteAddr = "198.51.100.5:41234"
+	request.Header.Set("CF-Connecting-IP", "203.0.113.10")
+	recorder = httptestRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Body.String(), "页面不存在") {
+		t.Fatalf("untrusted proxy route status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	request = httptestRequestWithHost(http.MethodGet,
+		"https://main.test"+proxyRoutePath("links.test", "/login"), "main.test")
+	request.RemoteAddr = "10.0.0.4:41234"
+	request.Header.Set("CF-Connecting-IP", "203.0.113.10")
+	recorder = httptestRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Body.String(), "返回主域名") {
+		t.Fatalf("proxy route secondary 404 status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 
 	request = httptestRequestWithHost(http.MethodGet, "https://links.test/login", "links.test")

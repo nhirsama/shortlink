@@ -17,7 +17,7 @@ import (
 	"shortlink/web"
 )
 
-const assetVersion = "20260720-3"
+const assetVersion = "20260720-4"
 
 type server struct {
 	cfg       Config
@@ -118,7 +118,7 @@ func NewHandler(cfg Config, store *Store, logger *slog.Logger) (http.Handler, er
 
 	mux.HandleFunc("GET /{code}", s.redirect)
 
-	handler := s.recoverMiddleware(s.securityHeaders(s.globalRateLimit(s.logRequests(s.primaryDomainRouter(mux)))))
+	handler := s.recoverMiddleware(s.securityHeaders(s.globalRateLimit(s.logRequests(s.proxyRoute(s.primaryDomainRouter(mux))))))
 	return handler, nil
 }
 
@@ -283,7 +283,8 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 		started := time.Now()
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(recorder, r)
-		s.logger.Info("http request", "method", r.Method, "path", r.URL.Path,
+		s.logger.Info("http request", "method", r.Method, "host", r.Host,
+			"routing_host", s.routingHost(r), "path", r.URL.Path,
 			"status", recorder.status, "duration_ms", time.Since(started).Milliseconds())
 	})
 }

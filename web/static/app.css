@@ -255,6 +255,8 @@ input[role="switch"]:disabled { cursor: not-allowed; opacity: .55; }
 .settings-row > span:first-child strong, .settings-row > span:first-child small { display: block; }
 .settings-row > span:first-child small { margin-top: 4px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .numeric-setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; cursor: default; }
+.text-setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; cursor: default; }
+#proxy-route-allowed-cidrs { width: min(420px, 52%); }
 .number-input { display: flex; width: 190px; flex: 0 0 190px; align-items: center; }
 .number-input input { min-width: 0; border-radius: 6px 0 0 6px !important; text-align: right; }
 .number-input > span { display: grid; height: 42px; min-width: 54px; place-items: center; padding: 0 10px; border: 1px solid var(--line-strong); border-left: 0; border-radius: 0 6px 6px 0; background: var(--canvas); color: var(--muted); font-size: 11px; white-space: nowrap; }
@@ -326,7 +328,8 @@ input[role="switch"]:disabled { cursor: not-allowed; opacity: .55; }
   .dialog-footer { align-items: stretch; flex-direction: column-reverse; }
   .dialog-footer .button { width: 100%; }
   .qr-actions .button { flex: 1; padding: 0 10px; }
-  .numeric-setting { align-items: stretch; flex-direction: column; gap: 9px; }
+  .numeric-setting, .text-setting { align-items: stretch; flex-direction: column; gap: 9px; }
+  #proxy-route-allowed-cidrs { width: 100%; }
   .number-input { width: 100%; flex-basis: auto; }
   .settings-actions { align-items: stretch; flex-direction: column; }
   .settings-actions .button { width: 100%; }
