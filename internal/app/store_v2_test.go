@@ -75,9 +75,9 @@ func TestStoreMigratesV1AndReopens(t *testing.T) {
 		store.Close()
 		t.Fatal(err)
 	}
-	if migrationCount != 4 {
+	if migrationCount != 5 {
 		store.Close()
-		t.Fatalf("migration count = %d, want 4", migrationCount)
+		t.Fatalf("migration count = %d, want 5", migrationCount)
 	}
 	rows, err := store.db.Query(`PRAGMA foreign_key_check`)
 	if err != nil {
@@ -558,6 +558,13 @@ func TestAppSettingsDefaultsAndUpdate(t *testing.T) {
 		"cleanup_hour":                      "0",
 		"cloudflare_edge_ttl_seconds":       "300",
 		"proxy_route_allowed_cidrs":         "",
+		"url_safety_enabled":                "true",
+		"url_safety_fail_closed":            "true",
+		"url_safety_block_private_hosts":    "true",
+		"url_safety_blocked_hosts":          "",
+		"url_safety_google_api_key":         "",
+		"url_safety_urlhaus_auth_key":       "",
+		"url_safety_urlhaus_enabled":        "false",
 	}
 	for key, value := range want {
 		if settings[key] != value {

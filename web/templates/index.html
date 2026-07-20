@@ -193,7 +193,7 @@
         <div class="page-heading">
           <div>
             <h1>设置</h1>
-            <p class="muted">管理注册、请求限速、清理任务和边缘缓存</p>
+            <p class="muted">管理注册、链接安全、请求限速、清理任务和边缘缓存</p>
           </div>
         </div>
         <form id="settings-form" class="settings-form">
@@ -208,6 +208,70 @@
                 <small>关闭后不再接受新账号注册</small>
               </span>
               <input id="registration-enabled" type="checkbox" role="switch">
+            </label>
+          </section>
+          <section class="settings-section" aria-labelledby="url-safety-settings-title">
+            <div class="settings-section-heading">
+              <h2 id="url-safety-settings-title">恶意链接防护</h2>
+            </div>
+            <label class="switch-row settings-row">
+              <span>
+                <strong>检查目标地址</strong>
+                <small>启用本地规则和已配置的外部信誉检查</small>
+              </span>
+              <input id="url-safety-enabled" type="checkbox" role="switch">
+            </label>
+            <div class="settings-row text-setting">
+              <span>
+                <label for="url-safety-google-api-key"><strong>Google Safe Browsing API 密钥</strong></label>
+                <small id="url-safety-google-api-key-status">未配置</small>
+              </span>
+              <div class="secret-setting-control">
+                <input id="url-safety-google-api-key" type="password" maxlength="2048" autocomplete="off" spellcheck="false" aria-describedby="url-safety-google-api-key-status" placeholder="输入 API 密钥">
+                <button id="clear-url-safety-google-api-key" class="icon-button bordered" type="button" aria-label="清除 Google Safe Browsing API 密钥" title="清除密钥" disabled>
+                  <i data-lucide="trash-2" aria-hidden="true"></i>
+                </button>
+              </div>
+            </div>
+            <label class="switch-row settings-row">
+              <span>
+                <strong>启用 URLhaus</strong>
+                <small>使用 URLhaus 公共 API 查询已知恶意地址</small>
+              </span>
+              <input id="url-safety-urlhaus-enabled" type="checkbox" role="switch">
+            </label>
+            <div class="settings-row text-setting">
+              <span>
+                <label for="url-safety-urlhaus-auth-key"><strong>URLhaus Auth-Key</strong></label>
+                <small id="url-safety-urlhaus-auth-key-status">未配置</small>
+              </span>
+              <div class="secret-setting-control">
+                <input id="url-safety-urlhaus-auth-key" type="password" maxlength="2048" autocomplete="off" spellcheck="false" aria-describedby="url-safety-urlhaus-auth-key-status" placeholder="输入 Auth-Key">
+                <button id="clear-url-safety-urlhaus-auth-key" class="icon-button bordered" type="button" aria-label="清除 URLhaus Auth-Key" title="清除密钥" disabled>
+                  <i data-lucide="trash-2" aria-hidden="true"></i>
+                </button>
+              </div>
+            </div>
+            <label class="switch-row settings-row">
+              <span>
+                <strong>检查失败时阻断</strong>
+                <small>外部检查服务不可用时暂停创建和修改目标地址</small>
+              </span>
+              <input id="url-safety-fail-closed" type="checkbox" role="switch">
+            </label>
+            <label class="switch-row settings-row">
+              <span>
+                <strong>阻止私有地址</strong>
+                <small>拒绝本机、局域网、链路本地和内部主机地址</small>
+              </span>
+              <input id="url-safety-block-private-hosts" type="checkbox" role="switch">
+            </label>
+            <label class="settings-row text-setting">
+              <span>
+                <strong>额外阻止域名</strong>
+                <small>匹配域名及其所有子域名，多个值使用逗号分隔</small>
+              </span>
+              <input id="url-safety-blocked-hosts" type="text" maxlength="8192" autocomplete="off" spellcheck="false" placeholder="malware.example, phishing.example">
             </label>
           </section>
           <section class="settings-section" aria-labelledby="rate-settings-title">

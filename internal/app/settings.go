@@ -21,6 +21,15 @@ const (
 	settingCleanupHour              = "cleanup_hour"
 	settingCloudflareEdgeTTLSeconds = "cloudflare_edge_ttl_seconds"
 	settingProxyRouteAllowedCIDRs   = "proxy_route_allowed_cidrs"
+	settingURLSafetyEnabled         = "url_safety_enabled"
+	settingURLSafetyFailClosed      = "url_safety_fail_closed"
+	settingURLSafetyBlockPrivate    = "url_safety_block_private_hosts"
+	settingURLSafetyBlockedHosts    = "url_safety_blocked_hosts"
+	settingURLSafetyGoogleAPIKey    = "url_safety_google_api_key"
+	settingURLSafetyURLHausEnabled  = "url_safety_urlhaus_enabled"
+	settingURLSafetyURLHausAuthKey  = "url_safety_urlhaus_auth_key"
+	settingURLSafetyKeyConfigured   = "url_safety_google_api_key_configured"
+	settingURLSafetyURLHausKeySet   = "url_safety_urlhaus_auth_key_configured"
 	defaultGlobalRatePerMinute      = 120
 	defaultLoginRatePerMinute       = 5
 	defaultRegisterRatePerHour      = 5
@@ -28,31 +37,44 @@ const (
 	defaultWriteRatePerMinute       = 30
 	defaultCleanupHour              = 0
 	defaultCloudflareEdgeTTLSeconds = 300
+	maximumURLSafetySecretLength    = 2048
 )
 
 type runtimeSettings struct {
-	RegistrationEnabled     bool
-	GlobalRatePerMinute     int
-	LoginRatePerMinute      int
-	RegisterRatePerHour     int
-	LinkCreateRatePerMinute int
-	WriteRatePerMinute      int
-	CleanupHour             int
-	CloudflareEdgeTTL       time.Duration
-	ProxyRouteAllowedCIDRs  []netip.Prefix
-	ProxyRouteAllowedRaw    string
+	RegistrationEnabled        bool
+	GlobalRatePerMinute        int
+	LoginRatePerMinute         int
+	RegisterRatePerHour        int
+	LinkCreateRatePerMinute    int
+	WriteRatePerMinute         int
+	CleanupHour                int
+	CloudflareEdgeTTL          time.Duration
+	ProxyRouteAllowedCIDRs     []netip.Prefix
+	ProxyRouteAllowedRaw       string
+	URLSafetyEnabled           bool
+	URLSafetyFailClosed        bool
+	URLSafetyBlockPrivateHosts bool
+	URLSafetyBlockedHosts      []string
+	URLSafetyBlockedHostsRaw   string
+	URLSafetyGoogleAPIKey      string
+	URLSafetyURLHausEnabled    bool
+	URLSafetyURLHausAuthKey    string
 }
 
 func defaultRuntimeSettings() runtimeSettings {
 	return runtimeSettings{
-		RegistrationEnabled:     true,
-		GlobalRatePerMinute:     defaultGlobalRatePerMinute,
-		LoginRatePerMinute:      defaultLoginRatePerMinute,
-		RegisterRatePerHour:     defaultRegisterRatePerHour,
-		LinkCreateRatePerMinute: defaultLinkCreateRatePerMinute,
-		WriteRatePerMinute:      defaultWriteRatePerMinute,
-		CleanupHour:             defaultCleanupHour,
-		CloudflareEdgeTTL:       defaultCloudflareEdgeTTLSeconds * time.Second,
+		RegistrationEnabled:        true,
+		GlobalRatePerMinute:        defaultGlobalRatePerMinute,
+		LoginRatePerMinute:         defaultLoginRatePerMinute,
+		RegisterRatePerHour:        defaultRegisterRatePerHour,
+		LinkCreateRatePerMinute:    defaultLinkCreateRatePerMinute,
+		WriteRatePerMinute:         defaultWriteRatePerMinute,
+		CleanupHour:                defaultCleanupHour,
+		CloudflareEdgeTTL:          defaultCloudflareEdgeTTLSeconds * time.Second,
+		URLSafetyEnabled:           true,
+		URLSafetyFailClosed:        true,
+		URLSafetyBlockPrivateHosts: true,
+		URLSafetyURLHausEnabled:    false,
 	}
 }
 
@@ -106,8 +128,89 @@ func (s *runtimeSettings) set(key, value string) error {
 		}
 		s.ProxyRouteAllowedRaw = normalized
 		s.ProxyRouteAllowedCIDRs = prefixes
+	case settingURLSafetyEnabled:
+		return setBooleanSetting(key, value, &s.URLSafetyEnabled)
+	case settingURLSafetyFailClosed:
+		return setBooleanSetting(key, value, &s.URLSafetyFailClosed)
+	case settingURLSafetyBlockPrivate:
+		return setBooleanSetting(key, value, &s.URLSafetyBlockPrivateHosts)
+	case settingURLSafetyBlockedHosts:
+		normalized, hosts, err := normalizeURLSafetyBlockedHosts(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		s.URLSafetyBlockedHostsRaw = normalized
+		s.URLSafetyBlockedHosts = hosts
+	case settingURLSafetyGoogleAPIKey:
+		normalized, err := normalizeGoogleSafeBrowsingAPIKey(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		s.URLSafetyGoogleAPIKey = normalized
+	case settingURLSafetyURLHausEnabled:
+		return setBooleanSetting(key, value, &s.URLSafetyURLHausEnabled)
+	case settingURLSafetyURLHausAuthKey:
+		normalized, err := normalizeURLSafetySecret(value, "URLhaus Auth-Key")
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		s.URLSafetyURLHausAuthKey = normalized
 	}
 	return nil
+}
+
+func setBooleanSetting(key, value string, destination *bool) error {
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fmt.Errorf("%s: %w", key, err)
+	}
+	*destination = parsed
+	return nil
+}
+
+func normalizeGoogleSafeBrowsingAPIKey(value string) (string, error) {
+	return normalizeURLSafetySecret(value, "Google Safe Browsing API key")
+}
+
+func normalizeURLSafetySecret(value, name string) (string, error) {
+	if len(value) > maximumURLSafetySecretLength || strings.ContainsAny(value, "\r\n") {
+		return "", fmt.Errorf("%s is invalid", name)
+	}
+	return strings.TrimSpace(value), nil
+}
+
+func normalizeURLSafetyBlockedHosts(raw string) (string, []string, error) {
+	if len(raw) > 8192 {
+		return "", nil, errors.New("URL safety host list is too long")
+	}
+	values := strings.FieldsFunc(raw, func(character rune) bool {
+		return character == ',' || character == '\n' || character == '\r' ||
+			character == '\t' || character == ' '
+	})
+	if len(values) > 256 {
+		return "", nil, errors.New("URL safety host list contains too many entries")
+	}
+	hosts := make([]string, 0, len(values))
+	seen := make(map[string]bool, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(strings.TrimPrefix(value, "*."))
+		value = strings.TrimPrefix(value, ".")
+		value = strings.TrimSuffix(strings.ToLower(value), ".")
+		if value == "" || strings.ContainsAny(value, "/?#@") {
+			return "", nil, fmt.Errorf("invalid blocked host %q", value)
+		}
+		if address, err := netip.ParseAddr(strings.Trim(value, "[]")); err == nil {
+			value = canonicalURLSafetyAddress(address)
+		} else if strings.Contains(value, ":") || !validHostnamePart(value) {
+			return "", nil, fmt.Errorf("invalid blocked host %q", value)
+		}
+		if seen[value] {
+			continue
+		}
+		seen[value] = true
+		hosts = append(hosts, value)
+	}
+	return strings.Join(hosts, ","), hosts, nil
 }
 
 func normalizeProxyRouteAllowedCIDRs(raw string) (string, []netip.Prefix, error) {
@@ -181,8 +284,24 @@ func (s runtimeSettings) validate() error {
 			return errors.New("proxy route CIDR is invalid")
 		}
 	}
+	for _, host := range s.URLSafetyBlockedHosts {
+		if strings.TrimSpace(host) == "" {
+			return errors.New("URL safety blocked host is invalid")
+		}
+	}
+	if _, err := normalizeGoogleSafeBrowsingAPIKey(s.URLSafetyGoogleAPIKey); err != nil {
+		return err
+	}
+	if _, err := normalizeURLSafetySecret(s.URLSafetyURLHausAuthKey, "URLhaus Auth-Key"); err != nil {
+		return err
+	}
+	if s.URLSafetyURLHausEnabled && s.URLSafetyURLHausAuthKey == "" {
+		return errURLHausAuthKeyRequired
+	}
 	return nil
 }
+
+var errURLHausAuthKeyRequired = errors.New("URLhaus Auth-Key is required when URLhaus is enabled")
 
 func (s *server) runtimeSettings() runtimeSettings {
 	s.settingsMu.RLock()
@@ -195,10 +314,21 @@ func (s *server) refreshRuntimeSettings(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	checker, err := newURLSafetyChecker(settings)
+	if err != nil {
+		return err
+	}
 	s.settingsMu.Lock()
 	s.settings = settings
+	s.urlSafety = checker
 	s.settingsMu.Unlock()
 	return nil
+}
+
+func (s *server) urlSafetyRuntime() (runtimeSettings, urlSafetyChecker) {
+	s.settingsMu.RLock()
+	defer s.settingsMu.RUnlock()
+	return s.settings, s.urlSafety
 }
 
 func settingValuesFromRuntime(settings runtimeSettings) map[string]string {
@@ -212,6 +342,31 @@ func settingValuesFromRuntime(settings runtimeSettings) map[string]string {
 		settingCleanupHour:              strconv.Itoa(settings.CleanupHour),
 		settingCloudflareEdgeTTLSeconds: strconv.Itoa(int(settings.CloudflareEdgeTTL.Seconds())),
 		settingProxyRouteAllowedCIDRs:   settings.ProxyRouteAllowedRaw,
+		settingURLSafetyEnabled:         strconv.FormatBool(settings.URLSafetyEnabled),
+		settingURLSafetyFailClosed:      strconv.FormatBool(settings.URLSafetyFailClosed),
+		settingURLSafetyBlockPrivate:    strconv.FormatBool(settings.URLSafetyBlockPrivateHosts),
+		settingURLSafetyBlockedHosts:    settings.URLSafetyBlockedHostsRaw,
+		settingURLSafetyURLHausEnabled:  strconv.FormatBool(settings.URLSafetyURLHausEnabled),
+	}
+}
+
+func booleanSetting(key string) bool {
+	switch key {
+	case settingRegistrationEnabled, settingURLSafetyEnabled, settingURLSafetyFailClosed,
+		settingURLSafetyBlockPrivate, settingURLSafetyURLHausEnabled:
+		return true
+	default:
+		return false
+	}
+}
+
+func stringSetting(key string) bool {
+	switch key {
+	case settingProxyRouteAllowedCIDRs, settingURLSafetyBlockedHosts, settingURLSafetyGoogleAPIKey,
+		settingURLSafetyURLHausAuthKey:
+		return true
+	default:
+		return false
 	}
 }
 

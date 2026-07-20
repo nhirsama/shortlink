@@ -100,6 +100,9 @@ func (s *server) createLink(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "challenge_failed", "人机验证未通过，请重试")
 		return
 	}
+	if !s.allowSafeTarget(w, r, target) {
+		return
+	}
 	enabled := true
 	if input.Enabled != nil {
 		enabled = *input.Enabled
@@ -165,6 +168,9 @@ func (s *server) updateLink(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleStoreAPIError(w, "validate expiration", err)
+		return
+	}
+	if (enabled || target != current.TargetURL) && !s.allowSafeTarget(w, r, target) {
 		return
 	}
 	updated, err := s.store.UpdateLinkForActor(r.Context(), identity.Actor, code, target, enabled, domainID, expiresAt)

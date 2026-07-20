@@ -17,7 +17,7 @@ import (
 	"shortlink/web"
 )
 
-const assetVersion = "20260720-4"
+const assetVersion = "20260720-6"
 
 type server struct {
 	cfg       Config
@@ -32,6 +32,7 @@ type server struct {
 
 	settingsMu sync.RWMutex
 	settings   runtimeSettings
+	urlSafety  urlSafetyChecker
 	primaryMu  sync.RWMutex
 	primary    *Domain
 }
@@ -68,12 +69,17 @@ func NewHandler(cfg Config, store *Store, logger *slog.Logger) (http.Handler, er
 	if err != nil {
 		return nil, fmt.Errorf("load application settings: %w", err)
 	}
+	urlSafety, err := newURLSafetyChecker(settings)
+	if err != nil {
+		return nil, fmt.Errorf("initialize URL safety checks: %w", err)
+	}
 
 	s := &server{
 		cfg:       cfg,
 		store:     store,
 		auth:      newSessionManager(cfg),
 		challenge: challenge,
+		urlSafety: urlSafety,
 		limiter:   newRateLimiter(),
 		clientIPs: newClientIPResolver(cfg.TrustedProxyCIDRs),
 		purger:    newCachePurger(cfg),

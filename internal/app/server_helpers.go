@@ -204,7 +204,11 @@ func (s *server) primaryDomainRouter(next http.Handler) http.Handler {
 		}
 		code := strings.TrimPrefix(r.URL.Path, "/")
 		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.Contains(code, "/") && validShortCode(code) {
-			next.ServeHTTP(w, r)
+			// Route secondary-domain short codes directly. Passing the request back
+			// through the main mux would let a primary-only route such as /register
+			// win because it also happens to match the eight-character code format.
+			r.SetPathValue("code", code)
+			s.redirect(w, r)
 			return
 		}
 		s.publicNotFound(w)

@@ -39,6 +39,10 @@
     turnstileReady: null,
     confirmHandler: null,
     settingsLoaded: false,
+    googleAPIKeyConfigured: false,
+    clearGoogleAPIKey: false,
+    urlHausAuthKeyConfigured: false,
+    clearURLHausAuthKey: false,
     editingDomainRequiredPermission: '',
   };
 
@@ -826,6 +830,59 @@
     });
   };
 
+  const renderGoogleAPIKeyState = () => {
+    const input = $('#url-safety-google-api-key');
+    const status = $('#url-safety-google-api-key-status');
+    const clearButton = $('#clear-url-safety-google-api-key');
+    if (!input || !status || !clearButton) return;
+    const hasNewKey = input.value.trim() !== '';
+    status.classList.toggle('is-configured', !state.clearGoogleAPIKey && !hasNewKey && state.googleAPIKeyConfigured);
+    status.classList.toggle('is-pending', state.clearGoogleAPIKey || hasNewKey);
+    if (hasNewKey) status.textContent = state.googleAPIKeyConfigured ? '保存后替换当前密钥' : '保存后启用';
+    else if (state.clearGoogleAPIKey) status.textContent = '保存后清除';
+    else status.textContent = state.googleAPIKeyConfigured ? '已配置' : '未配置';
+    input.placeholder = state.googleAPIKeyConfigured && !state.clearGoogleAPIKey
+      ? '留空以保留当前密钥'
+      : '输入 API 密钥';
+    clearButton.disabled = !state.googleAPIKeyConfigured && !hasNewKey;
+  };
+
+  const clearGoogleAPIKey = () => {
+    const input = $('#url-safety-google-api-key');
+    if (!input) return;
+    input.value = '';
+    state.clearGoogleAPIKey = state.googleAPIKeyConfigured;
+    renderGoogleAPIKeyState();
+    input.focus();
+  };
+
+  const renderURLHausAuthKeyState = () => {
+    const input = $('#url-safety-urlhaus-auth-key');
+    const status = $('#url-safety-urlhaus-auth-key-status');
+    const clearButton = $('#clear-url-safety-urlhaus-auth-key');
+    if (!input || !status || !clearButton) return;
+    const hasNewKey = input.value.trim() !== '';
+    status.classList.toggle('is-configured', !state.clearURLHausAuthKey && !hasNewKey && state.urlHausAuthKeyConfigured);
+    status.classList.toggle('is-pending', state.clearURLHausAuthKey || hasNewKey);
+    if (hasNewKey) status.textContent = state.urlHausAuthKeyConfigured ? '保存后替换当前密钥' : '保存后启用';
+    else if (state.clearURLHausAuthKey) status.textContent = '保存后清除';
+    else status.textContent = state.urlHausAuthKeyConfigured ? '已配置' : '未配置';
+    input.placeholder = state.urlHausAuthKeyConfigured && !state.clearURLHausAuthKey
+      ? '留空以保留当前密钥'
+      : '输入 Auth-Key';
+    clearButton.disabled = !state.urlHausAuthKeyConfigured && !hasNewKey;
+  };
+
+  const clearURLHausAuthKey = () => {
+    const input = $('#url-safety-urlhaus-auth-key');
+    if (!input) return;
+    input.value = '';
+    state.clearURLHausAuthKey = state.urlHausAuthKeyConfigured;
+    if (state.urlHausAuthKeyConfigured) $('#url-safety-urlhaus-enabled').checked = false;
+    renderURLHausAuthKeyState();
+    input.focus();
+  };
+
   const loadSettings = async () => {
     const loading = $('#settings-loading');
     if (!loading || state.settingsLoaded) return;
@@ -842,6 +899,19 @@
       $('#cleanup-hour').value = settings.cleanup_hour ?? 0;
       $('#cloudflare-edge-ttl').value = settings.cloudflare_edge_ttl_seconds ?? 300;
       $('#proxy-route-allowed-cidrs').value = settings.proxy_route_allowed_cidrs ?? '';
+      $('#url-safety-enabled').checked = settings.url_safety_enabled !== false;
+      $('#url-safety-fail-closed').checked = settings.url_safety_fail_closed !== false;
+      $('#url-safety-block-private-hosts').checked = settings.url_safety_block_private_hosts !== false;
+      $('#url-safety-blocked-hosts').value = settings.url_safety_blocked_hosts ?? '';
+      $('#url-safety-urlhaus-enabled').checked = Boolean(settings.url_safety_urlhaus_enabled);
+      $('#url-safety-google-api-key').value = '';
+      state.googleAPIKeyConfigured = Boolean(settings.url_safety_google_api_key_configured);
+      state.clearGoogleAPIKey = false;
+      renderGoogleAPIKeyState();
+      $('#url-safety-urlhaus-auth-key').value = '';
+      state.urlHausAuthKeyConfigured = Boolean(settings.url_safety_urlhaus_auth_key_configured);
+      state.clearURLHausAuthKey = false;
+      renderURLHausAuthKeyState();
       state.settingsLoaded = true;
       $('#settings-error').hidden = true;
     } catch (error) {
@@ -870,7 +940,18 @@
       cleanup_hour: Number($('#cleanup-hour').value),
       cloudflare_edge_ttl_seconds: Number($('#cloudflare-edge-ttl').value),
       proxy_route_allowed_cidrs: $('#proxy-route-allowed-cidrs').value.trim(),
+      url_safety_enabled: $('#url-safety-enabled').checked,
+      url_safety_fail_closed: $('#url-safety-fail-closed').checked,
+      url_safety_block_private_hosts: $('#url-safety-block-private-hosts').checked,
+      url_safety_blocked_hosts: $('#url-safety-blocked-hosts').value.trim(),
+      url_safety_urlhaus_enabled: $('#url-safety-urlhaus-enabled').checked,
     };
+    const googleAPIKey = $('#url-safety-google-api-key').value.trim();
+    if (googleAPIKey) payload.url_safety_google_api_key = googleAPIKey;
+    else if (state.clearGoogleAPIKey) payload.url_safety_google_api_key = '';
+    const urlHausAuthKey = $('#url-safety-urlhaus-auth-key').value.trim();
+    if (urlHausAuthKey) payload.url_safety_urlhaus_auth_key = urlHausAuthKey;
+    else if (state.clearURLHausAuthKey) payload.url_safety_urlhaus_auth_key = '';
     try {
       await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify(payload) });
       feedback.textContent = '已保存';
@@ -911,6 +992,8 @@
     };
     if (!isEditing && turnstileSiteKey) payload.turnstile_token = state.turnstileToken;
     const path = isEditing ? `/api/links/${encodeURIComponent(state.editingCode)}` : '/api/links';
+    const submitLabel = isEditing ? '保存修改' : '创建链接';
+    submit.textContent = '正在检查…';
     try {
       const data = await api(path, {
         method: isEditing ? 'PUT' : 'POST',
@@ -926,6 +1009,7 @@
       errorNode.textContent = error.message;
       if (!isEditing && turnstileSiteKey) resetLinkTurnstile();
     } finally {
+      submit.textContent = submitLabel;
       setLinkSubmitState();
     }
   };
@@ -1033,6 +1117,16 @@
     $('#domain-primary')?.addEventListener('change', syncDomainAvailabilityControls);
     $('#domain-form')?.addEventListener('submit', submitDomain);
     $('#settings-form')?.addEventListener('submit', saveSettings);
+    $('#url-safety-google-api-key')?.addEventListener('input', () => {
+      if ($('#url-safety-google-api-key').value.trim()) state.clearGoogleAPIKey = false;
+      renderGoogleAPIKeyState();
+    });
+    $('#clear-url-safety-google-api-key')?.addEventListener('click', clearGoogleAPIKey);
+    $('#url-safety-urlhaus-auth-key')?.addEventListener('input', () => {
+      if ($('#url-safety-urlhaus-auth-key').value.trim()) state.clearURLHausAuthKey = false;
+      renderURLHausAuthKeyState();
+    });
+    $('#clear-url-safety-urlhaus-auth-key')?.addEventListener('click', clearURLHausAuthKey);
     $('#copy-link')?.addEventListener('click', async () => {
       if (!state.resultLink) return;
       try {

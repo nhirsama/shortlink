@@ -292,6 +292,16 @@ func TestPrimaryDomainRestrictsOtherHostsToShortLinks(t *testing.T) {
 		t.Fatalf("proxy route secondary 404 status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 
+	request = httptestRequestWithHost(http.MethodGet,
+		"https://main.test"+proxyRoutePath("links.test", "/register"), "main.test")
+	request.RemoteAddr = "10.0.0.4:41234"
+	request.Header.Set("CF-Connecting-IP", "203.0.113.10")
+	recorder = httptestRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNotFound || strings.Contains(recorder.Body.String(), "创建账号") {
+		t.Fatalf("proxy route secondary register status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+
 	request = httptestRequestWithHost(http.MethodGet, "https://links.test/login", "links.test")
 	recorder = httptestRecorder()
 	handler.ServeHTTP(recorder, request)
@@ -299,6 +309,13 @@ func TestPrimaryDomainRestrictsOtherHostsToShortLinks(t *testing.T) {
 		!strings.Contains(recorder.Body.String(), "返回主域名") ||
 		!strings.Contains(recorder.Body.String(), `class="brand-mark-image"`) {
 		t.Fatalf("secondary host 404 status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	request = httptestRequestWithHost(http.MethodGet, "https://links.test/register", "links.test")
+	recorder = httptestRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNotFound || strings.Contains(recorder.Body.String(), "创建账号") {
+		t.Fatalf("secondary host register status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 
 	request = httptestRequestWithHost(http.MethodGet, "https://links.test/api/links", "links.test")

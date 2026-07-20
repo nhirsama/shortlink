@@ -262,16 +262,7 @@ func normalizeDomainScope(domain *Domain) {
 
 func (s *server) getSettings(w http.ResponseWriter, r *http.Request) {
 	s.noStore(w)
-	values, err := s.store.GetSettings(r.Context())
-	if err != nil {
-		s.internalAPIError(w, "get settings", err)
-		return
-	}
-	settings := make(map[string]any, len(values))
-	for key, value := range values {
-		settings[key] = settingJSONValue(key, value)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"settings": settings})
+	writeJSON(w, http.StatusOK, map[string]any{"settings": runtimeSettingsJSON(s.runtimeSettings())})
 }
 
 func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
@@ -291,6 +282,13 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		settingCleanupHour:              true,
 		settingCloudflareEdgeTTLSeconds: true,
 		settingProxyRouteAllowedCIDRs:   true,
+		settingURLSafetyEnabled:         true,
+		settingURLSafetyFailClosed:      true,
+		settingURLSafetyBlockPrivate:    true,
+		settingURLSafetyBlockedHosts:    true,
+		settingURLSafetyGoogleAPIKey:    true,
+		settingURLSafetyURLHausEnabled:  true,
+		settingURLSafetyURLHausAuthKey:  true,
 	}
 	values := make(map[string]string, len(raw))
 	for key, value := range raw {
@@ -298,27 +296,51 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, http.StatusBadRequest, "invalid_setting", "包含不支持的设置项")
 			return
 		}
-		if key == settingRegistrationEnabled {
+		if booleanSetting(key) {
 			var parsed bool
 			if err := json.Unmarshal(value, &parsed); err != nil {
-				writeAPIError(w, http.StatusBadRequest, "invalid_setting", "注册开关无效")
+				writeAPIError(w, http.StatusBadRequest, "invalid_setting", "开关设置无效")
 				return
 			}
 			values[key] = strconv.FormatBool(parsed)
 			continue
 		}
-		if key == settingProxyRouteAllowedCIDRs {
+		if stringSetting(key) {
 			var parsed string
 			if err := json.Unmarshal(value, &parsed); err != nil {
-				writeAPIError(w, http.StatusBadRequest, "invalid_setting", "可信代理地址必须是字符串")
+				writeAPIError(w, http.StatusBadRequest, "invalid_setting", "文本设置无效")
 				return
 			}
-			normalized, _, err := normalizeProxyRouteAllowedCIDRs(parsed)
-			if err != nil {
-				writeAPIError(w, http.StatusBadRequest, "invalid_setting", "可信代理 IP 或 CIDR 格式无效")
-				return
+			switch key {
+			case settingProxyRouteAllowedCIDRs:
+				normalized, _, err := normalizeProxyRouteAllowedCIDRs(parsed)
+				if err != nil {
+					writeAPIError(w, http.StatusBadRequest, "invalid_setting", "可信代理 IP 或 CIDR 格式无效")
+					return
+				}
+				values[key] = normalized
+			case settingURLSafetyBlockedHosts:
+				normalized, _, err := normalizeURLSafetyBlockedHosts(parsed)
+				if err != nil {
+					writeAPIError(w, http.StatusBadRequest, "invalid_setting", "阻止域名列表格式无效")
+					return
+				}
+				values[key] = normalized
+			case settingURLSafetyGoogleAPIKey:
+				normalized, err := normalizeGoogleSafeBrowsingAPIKey(parsed)
+				if err != nil {
+					writeAPIError(w, http.StatusBadRequest, "invalid_setting", "Google Safe Browsing API 密钥无效")
+					return
+				}
+				values[key] = normalized
+			case settingURLSafetyURLHausAuthKey:
+				normalized, err := normalizeURLSafetySecret(parsed, "URLhaus Auth-Key")
+				if err != nil {
+					writeAPIError(w, http.StatusBadRequest, "invalid_setting", "URLhaus Auth-Key 无效")
+					return
+				}
+				values[key] = normalized
 			}
-			values[key] = normalized
 			continue
 		}
 		var parsed int
@@ -328,12 +350,20 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		values[key] = strconv.Itoa(parsed)
 	}
-	settings := defaultRuntimeSettings()
+	settings := s.runtimeSettings()
 	for key, value := range values {
 		if err := settings.set(key, value); err != nil {
 			writeAPIError(w, http.StatusBadRequest, "invalid_setting", "设置值超出允许范围")
 			return
 		}
+	}
+	if err := settings.validate(); err != nil {
+		if errors.Is(err, errURLHausAuthKeyRequired) {
+			writeAPIError(w, http.StatusBadRequest, "invalid_setting", "启用 URLhaus 前请先配置 Auth-Key")
+			return
+		}
+		writeAPIError(w, http.StatusBadRequest, "invalid_setting", "设置值超出允许范围")
+		return
 	}
 	if err := s.store.UpdateSettings(r.Context(), values); err != nil {
 		s.internalAPIError(w, "update settings", err)
@@ -347,9 +377,15 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func settingJSONValue(key, value string) any {
-	if key == settingRegistrationEnabled {
+	if key == settingURLSafetyGoogleAPIKey || key == settingURLSafetyURLHausAuthKey {
+		return nil
+	}
+	if booleanSetting(key) {
 		parsed, _ := strconv.ParseBool(value)
 		return parsed
+	}
+	if stringSetting(key) {
+		return value
 	}
 	if parsed, err := strconv.Atoi(value); err == nil {
 		return parsed
@@ -359,10 +395,12 @@ func settingJSONValue(key, value string) any {
 
 func runtimeSettingsJSON(settings runtimeSettings) map[string]any {
 	values := settingValuesFromRuntime(settings)
-	result := make(map[string]any, len(values))
+	result := make(map[string]any, len(values)+1)
 	for key, value := range values {
 		result[key] = settingJSONValue(key, value)
 	}
+	result[settingURLSafetyKeyConfigured] = settings.URLSafetyGoogleAPIKey != ""
+	result[settingURLSafetyURLHausKeySet] = settings.URLSafetyURLHausAuthKey != ""
 	return result
 }
 
