@@ -17,7 +17,7 @@ import (
 	"shortlink/web"
 )
 
-const assetVersion = "20260720-1"
+const assetVersion = "20260720-3"
 
 type server struct {
 	cfg       Config
@@ -243,9 +243,8 @@ func (s *server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (s *server) favicon(w http.ResponseWriter, _ *http.Request) {
-	s.noStore(w)
-	w.WriteHeader(http.StatusNoContent)
+func (s *server) favicon(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/static/favicon.svg?v="+assetVersion, http.StatusTemporaryRedirect)
 }
 
 func (s *server) staticHandler(next http.Handler) http.Handler {

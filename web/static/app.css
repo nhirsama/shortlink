@@ -40,8 +40,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .auth-panel { padding: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 14px 38px rgba(29, 48, 68, .08); }
 .auth-brand, .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); font-size: 15px; font-weight: 750; text-decoration: none; }
 .auth-brand { margin-bottom: 38px; }
-.brand-mark { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 8px; background: var(--primary); color: #fff; font-size: 18px; font-weight: 800; }
-.brand-mark-small { width: 30px; height: 30px; border-radius: 6px; font-size: 14px; }
+.brand-mark { display: grid; width: 40px; height: 40px; flex: 0 0 40px; place-items: center; overflow: hidden; border: 1px solid #cbdcf6; border-radius: 8px; background: var(--primary-soft); }
+.brand-mark-image { display: block; width: 28px; height: 28px; }
+.brand-mark-small { width: 30px; height: 30px; flex-basis: 30px; border-radius: 6px; }
+.brand-mark-small .brand-mark-image { width: 20px; height: 20px; }
 .auth-heading { margin-bottom: 26px; }
 .auth-heading h1, .page-heading h1 { margin: 0; font-size: 27px; line-height: 1.2; letter-spacing: 0; }
 .auth-heading p, .page-heading p { margin: 8px 0 0; font-size: 14px; }

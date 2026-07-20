@@ -236,7 +236,8 @@ func TestPrimaryDomainRestrictsOtherHostsToShortLinks(t *testing.T) {
 	recorder = httptestRecorder()
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Body.String(), `href="https://main.test"`) ||
-		!strings.Contains(recorder.Body.String(), "返回主域名") {
+		!strings.Contains(recorder.Body.String(), "返回主域名") ||
+		!strings.Contains(recorder.Body.String(), `class="brand-mark-image"`) {
 		t.Fatalf("secondary host 404 status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 

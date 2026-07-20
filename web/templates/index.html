@@ -4,7 +4,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2565cf">
   <title>管理台 · Shortlink</title>
+  <link rel="icon" href="/static/favicon.svg?v={{.AssetVersion}}" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
 </head>
 <body
@@ -17,7 +19,9 @@
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="/" aria-label="Shortlink 管理台">
-        <span class="brand-mark brand-mark-small" aria-hidden="true">S</span>
+        <span class="brand-mark brand-mark-small" aria-hidden="true">
+          <img class="brand-mark-image" src="/static/favicon.svg?v={{.AssetVersion}}" alt="" width="28" height="28">
+        </span>
         <span>Shortlink</span>
       </a>
       <nav class="view-tabs" aria-label="管理台视图">

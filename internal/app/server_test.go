@@ -119,6 +119,45 @@ func TestLinkLifecycle(t *testing.T) {
 	response.Body.Close()
 }
 
+func TestFavicon(t *testing.T) {
+	t.Parallel()
+	store := testStore(t)
+	handler, err := NewHandler(testConfig(storePath(t)), store, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+
+	response := perform(t, handler, http.MethodGet, "/favicon.ico", nil, "", "")
+	if response.StatusCode != http.StatusTemporaryRedirect || response.Header.Get("Location") != "/static/favicon.svg?v="+assetVersion {
+		response.Body.Close()
+		t.Fatalf("favicon redirect: status=%d location=%q", response.StatusCode, response.Header.Get("Location"))
+	}
+	response.Body.Close()
+
+	response = perform(t, handler, http.MethodGet, "/static/favicon.svg", nil, "", "")
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("read favicon: %v", err)
+	}
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "image/svg+xml" {
+		t.Fatalf("favicon asset: status=%d content-type=%q", response.StatusCode, response.Header.Get("Content-Type"))
+	}
+	if !bytes.Contains(body, []byte(`color="#2565cf"`)) {
+		t.Fatalf("favicon does not contain the configured brand color")
+	}
+
+	response = perform(t, handler, http.MethodGet, "/login", nil, "", "")
+	defer response.Body.Close()
+	body, err = io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("read login page: %v", err)
+	}
+	if response.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`class="brand-mark-image"`)) {
+		t.Fatalf("login page does not use the favicon as its brand mark")
+	}
+}
+
 func TestInvalidTargetURL(t *testing.T) {
 	store := testStore(t)
 	cfg := testConfig(storePath(t))

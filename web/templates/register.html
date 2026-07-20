@@ -4,14 +4,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2565cf">
   <title>注册 · Shortlink</title>
+  <link rel="icon" href="/static/favicon.svg?v={{.AssetVersion}}" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
 </head>
 <body class="auth-page">
   <main class="auth-shell">
     <section class="auth-panel" aria-labelledby="register-title">
       <a class="auth-brand" href="/" aria-label="Shortlink">
-        <span class="brand-mark" aria-hidden="true">S</span>
+        <span class="brand-mark" aria-hidden="true">
+          <img class="brand-mark-image" src="/static/favicon.svg?v={{.AssetVersion}}" alt="" width="28" height="28">
+        </span>
         <span>Shortlink</span>
       </a>
       <div class="auth-heading">
