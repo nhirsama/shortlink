@@ -21,9 +21,6 @@ func TestLoadConfigOptionalLegacyURL(t *testing.T) {
 	if !cfg.CookieSecure {
 		t.Fatal("CookieSecure = false, want secure default without a legacy URL")
 	}
-	if len(cfg.TurnstileAllowedHostnames) != 0 {
-		t.Fatalf("TurnstileAllowedHostnames = %v, want empty", cfg.TurnstileAllowedHostnames)
-	}
 }
 
 func TestLoadConfigTurnstileAndTrustedProxies(t *testing.T) {
@@ -31,7 +28,6 @@ func TestLoadConfigTurnstileAndTrustedProxies(t *testing.T) {
 	t.Setenv("PUBLIC_BASE_URL", "https://Links.Example.test/")
 	t.Setenv("TURNSTILE_SITE_KEY", "site-key")
 	t.Setenv("TURNSTILE_SECRET_KEY", "secret-key")
-	t.Setenv("TURNSTILE_ALLOWED_HOSTNAMES", "Links.Example.test")
 	t.Setenv("TRUSTED_PROXY_CIDRS", "10.0.0.9/8, 2001:db8::1/32")
 
 	cfg, err := LoadConfig()
@@ -40,9 +36,6 @@ func TestLoadConfigTurnstileAndTrustedProxies(t *testing.T) {
 	}
 	if got, want := cfg.LegacyPublicBaseURL, "https://Links.Example.test"; got != want {
 		t.Fatalf("LegacyPublicBaseURL = %q, want %q", got, want)
-	}
-	if len(cfg.TurnstileAllowedHostnames) != 1 || cfg.TurnstileAllowedHostnames[0] != "links.example.test" {
-		t.Fatalf("TurnstileAllowedHostnames = %v", cfg.TurnstileAllowedHostnames)
 	}
 	wantPrefixes := []netip.Prefix{
 		netip.MustParsePrefix("10.0.0.0/8"),
@@ -68,15 +61,6 @@ func TestLoadConfigRejectsInvalidSecurityConfiguration(t *testing.T) {
 			prepare: func(t *testing.T) {
 				t.Setenv("TURNSTILE_SITE_KEY", "site-key")
 				t.Setenv("TURNSTILE_SECRET_KEY", "")
-			},
-		},
-		{
-			name: "Turnstile hostname",
-			prepare: func(t *testing.T) {
-				t.Setenv("PUBLIC_BASE_URL", "")
-				t.Setenv("TURNSTILE_SITE_KEY", "site-key")
-				t.Setenv("TURNSTILE_SECRET_KEY", "secret-key")
-				t.Setenv("TURNSTILE_ALLOWED_HOSTNAMES", "")
 			},
 		},
 		{
@@ -106,26 +90,22 @@ func TestLoadConfigRequiresTurnstileByDefault(t *testing.T) {
 	}
 }
 
-func TestConfigTurnstileExplicitHostnameForDirectValues(t *testing.T) {
+func TestConfigTurnstileDoesNotRequireHostnameConfiguration(t *testing.T) {
 	cfg := Config{
-		Addr:                      "127.0.0.1:8080",
-		DatabasePath:              "test.db",
-		PublicBaseURL:             "https://Short.Example.test/",
-		AdminUsername:             "admin",
-		AdminPassword:             "admin-password",
-		SessionSecret:             "12345678901234567890123456789012",
-		ShortCodeSecret:           "abcdefghijklmnopqrstuvwxyz123456",
-		TurnstileSiteKey:          "site",
-		TurnstileSecretKey:        "secret",
-		TurnstileRequired:         true,
-		TurnstileAllowedHostnames: []string{"Short.Example.test"},
-		SessionTTL:                time.Hour,
+		Addr:               "127.0.0.1:8080",
+		DatabasePath:       "test.db",
+		PublicBaseURL:      "https://Short.Example.test/",
+		AdminUsername:      "admin",
+		AdminPassword:      "admin-password",
+		SessionSecret:      "12345678901234567890123456789012",
+		ShortCodeSecret:    "abcdefghijklmnopqrstuvwxyz123456",
+		TurnstileSiteKey:   "site",
+		TurnstileSecretKey: "secret",
+		TurnstileRequired:  true,
+		SessionTTL:         time.Hour,
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Config.Validate: %v", err)
-	}
-	if got := effectiveTurnstileHostnames(cfg); len(got) != 1 || got[0] != "short.example.test" {
-		t.Fatalf("effective Turnstile hostnames = %v", got)
 	}
 }
 
@@ -144,6 +124,5 @@ func setRequiredConfigEnvironment(t *testing.T) {
 	t.Setenv("TURNSTILE_SITE_KEY", "")
 	t.Setenv("TURNSTILE_SECRET_KEY", "")
 	t.Setenv("TURNSTILE_REQUIRED", "false")
-	t.Setenv("TURNSTILE_ALLOWED_HOSTNAMES", "")
 	t.Setenv("TRUSTED_PROXY_CIDRS", "")
 }

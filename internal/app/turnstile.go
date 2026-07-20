@@ -32,11 +32,13 @@ type noopChallengeVerifier struct{}
 
 func (noopChallengeVerifier) Verify(context.Context, string, string, string) error { return nil }
 
+type turnstileHostnamePolicy func(context.Context) (hostname string, restricted bool, err error)
+
 type turnstileVerifier struct {
-	secret           string
-	allowedHostnames map[string]struct{}
-	client           *http.Client
-	endpoint         string
+	secret         string
+	hostnamePolicy turnstileHostnamePolicy
+	client         *http.Client
+	endpoint       string
 }
 
 type turnstileResponse struct {
@@ -46,24 +48,30 @@ type turnstileResponse struct {
 	ErrorCodes []string `json:"error-codes"`
 }
 
-func newChallengeVerifier(cfg Config) (challengeVerifier, error) {
+func newChallengeVerifier(cfg Config, store *Store) (challengeVerifier, error) {
 	if cfg.TurnstileSecretKey == "" {
 		if cfg.TurnstileRequired {
 			return nil, errors.New("Turnstile keys are required")
 		}
 		return noopChallengeVerifier{}, nil
 	}
+	if store == nil {
+		return nil, errors.New("store is required for Turnstile hostname validation")
+	}
 	return newTurnstileVerifier(
 		cfg.TurnstileSecretKey,
-		effectiveTurnstileHostnames(cfg),
+		primaryDomainTurnstileHostname(store),
 		nil,
 		defaultTurnstileEndpoint,
 	)
 }
 
-func newTurnstileVerifier(secret string, allowedHostnames []string, client *http.Client, endpoint string) (*turnstileVerifier, error) {
+func newTurnstileVerifier(secret string, hostnamePolicy turnstileHostnamePolicy, client *http.Client, endpoint string) (*turnstileVerifier, error) {
 	if strings.TrimSpace(secret) == "" {
 		return nil, errors.New("Turnstile secret is required")
+	}
+	if hostnamePolicy == nil {
+		return nil, errors.New("Turnstile hostname policy is required")
 	}
 	if endpoint == "" {
 		endpoint = defaultTurnstileEndpoint
@@ -72,25 +80,32 @@ func newTurnstileVerifier(secret string, allowedHostnames []string, client *http
 	if err != nil || parsedEndpoint.Scheme == "" || parsedEndpoint.Host == "" {
 		return nil, errors.New("Turnstile endpoint must be an absolute URL")
 	}
-	allowed := make(map[string]struct{}, len(allowedHostnames))
-	for _, hostname := range allowedHostnames {
-		if err := validateHostname(hostname); err != nil {
-			return nil, err
-		}
-		allowed[normalizeHostname(hostname)] = struct{}{}
-	}
-	if len(allowed) == 0 {
-		return nil, errors.New("at least one Turnstile hostname is required")
-	}
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
 	}
 	return &turnstileVerifier{
-		secret:           secret,
-		allowedHostnames: allowed,
-		client:           client,
-		endpoint:         endpoint,
+		secret:         secret,
+		hostnamePolicy: hostnamePolicy,
+		client:         client,
+		endpoint:       endpoint,
 	}, nil
+}
+
+func primaryDomainTurnstileHostname(store *Store) turnstileHostnamePolicy {
+	return func(ctx context.Context) (string, bool, error) {
+		domain, err := store.GetPrimaryDomain(ctx)
+		if errors.Is(err, ErrNotFound) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		baseURL, err := url.Parse(domain.BaseURL)
+		if err != nil || baseURL.Hostname() == "" {
+			return "", false, errors.New("primary domain has an invalid base URL")
+		}
+		return normalizeHostname(baseURL.Hostname()), true, nil
+	}
 }
 
 func (v *turnstileVerifier) Verify(ctx context.Context, token, remoteIP, expectedAction string) error {
@@ -147,8 +162,40 @@ func (v *turnstileVerifier) Verify(ctx context.Context, token, remoteIP, expecte
 	if result.Action != expectedAction {
 		return fmt.Errorf("%w: action mismatch", errChallengeInvalid)
 	}
-	if _, allowed := v.allowedHostnames[normalizeHostname(result.Hostname)]; !allowed {
+	hostname := normalizeHostname(result.Hostname)
+	if err := validateHostname(hostname); err != nil {
+		return fmt.Errorf("%w: invalid hostname", errChallengeInvalid)
+	}
+	expectedHostname, restricted, err := v.hostnamePolicy(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: load primary domain: %v", errChallengeUnavailable, err)
+	}
+	if restricted && hostname != normalizeHostname(expectedHostname) {
 		return fmt.Errorf("%w: hostname mismatch", errChallengeInvalid)
+	}
+	return nil
+}
+
+func normalizeHostname(hostname string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
+}
+
+func validateHostname(hostname string) error {
+	normalized := normalizeHostname(hostname)
+	if normalized == "" || len(normalized) > 253 || strings.ContainsAny(normalized, "/\\@: \t\r\n") {
+		return fmt.Errorf("invalid hostname %q", hostname)
+	}
+	for _, label := range strings.Split(normalized, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return fmt.Errorf("invalid hostname %q", hostname)
+		}
+		for _, character := range label {
+			if !((character >= 'a' && character <= 'z') ||
+				(character >= 'A' && character <= 'Z') ||
+				(character >= '0' && character <= '9') || character == '-') {
+				return fmt.Errorf("invalid hostname %q", hostname)
+			}
+		}
 	}
 	return nil
 }

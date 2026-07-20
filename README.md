@@ -24,7 +24,6 @@ go run ./cmd/server
 - `SESSION_SECRET`
 - `SHORT_CODE_SECRET`
 - `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY`
-- `TURNSTILE_ALLOWED_HOSTNAMES`
 
 ## 注册与 Turnstile
 
@@ -34,10 +33,9 @@ go run ./cmd/server
 TURNSTILE_REQUIRED=true
 TURNSTILE_SITE_KEY=...
 TURNSTILE_SECRET_KEY=...
-TURNSTILE_ALLOWED_HOSTNAMES=short.example.com,admin.example.com
 ```
 
-只有本地开发可以显式设置 `TURNSTILE_REQUIRED=false` 使用 noop 验证器；默认值 `true` 会在密钥缺失时拒绝启动，避免部署漏配后静默绕过。JSON Content-Type 会在服务端校验，不能只绕过前端控件。
+未设置主域名时，服务端接受 Siteverify 返回的任意合法 hostname，便于完成首次部署；设置主域名后会自动且动态地只接受该主域名，无需环境变量或重启。只有本地开发可以显式设置 `TURNSTILE_REQUIRED=false` 使用 noop 验证器；默认值 `true` 会在密钥缺失时拒绝启动，避免部署漏配后静默绕过。JSON Content-Type 会在服务端校验，不能只绕过前端控件。
 
 ## 域名、角色与短链
 

@@ -35,30 +35,28 @@ type Config struct {
 	TurnstileSecretKey string
 	// TurnstileRequired defaults to true when configuration is loaded. It may
 	// only be disabled explicitly for local development without Cloudflare.
-	TurnstileRequired         bool
-	TurnstileAllowedHostnames []string
-	TrustedProxyCIDRs         []netip.Prefix
+	TurnstileRequired bool
+	TrustedProxyCIDRs []netip.Prefix
 }
 
 func LoadConfig() (Config, error) {
 	legacyPublicBaseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")), "/")
 
 	cfg := Config{
-		Addr:                      envOr("ADDR", "127.0.0.1:8080"),
-		DatabasePath:              envOr("DATABASE_PATH", "./data/links.db"),
-		LegacyPublicBaseURL:       legacyPublicBaseURL,
-		PublicBaseURL:             legacyPublicBaseURL,
-		AdminUsername:             strings.TrimSpace(os.Getenv("ADMIN_USERNAME")),
-		AdminPassword:             os.Getenv("ADMIN_PASSWORD"),
-		SessionSecret:             os.Getenv("SESSION_SECRET"),
-		ShortCodeSecret:           os.Getenv("SHORT_CODE_SECRET"),
-		CookieSecure:              true,
-		SessionTTL:                12 * time.Hour,
-		CloudflareAPIToken:        strings.TrimSpace(os.Getenv("CLOUDFLARE_API_TOKEN")),
-		TurnstileSiteKey:          strings.TrimSpace(os.Getenv("TURNSTILE_SITE_KEY")),
-		TurnstileSecretKey:        strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")),
-		TurnstileRequired:         true,
-		TurnstileAllowedHostnames: splitCommaSeparated(os.Getenv("TURNSTILE_ALLOWED_HOSTNAMES")),
+		Addr:                envOr("ADDR", "127.0.0.1:8080"),
+		DatabasePath:        envOr("DATABASE_PATH", "./data/links.db"),
+		LegacyPublicBaseURL: legacyPublicBaseURL,
+		PublicBaseURL:       legacyPublicBaseURL,
+		AdminUsername:       strings.TrimSpace(os.Getenv("ADMIN_USERNAME")),
+		AdminPassword:       os.Getenv("ADMIN_PASSWORD"),
+		SessionSecret:       os.Getenv("SESSION_SECRET"),
+		ShortCodeSecret:     os.Getenv("SHORT_CODE_SECRET"),
+		CookieSecure:        true,
+		SessionTTL:          12 * time.Hour,
+		CloudflareAPIToken:  strings.TrimSpace(os.Getenv("CLOUDFLARE_API_TOKEN")),
+		TurnstileSiteKey:    strings.TrimSpace(os.Getenv("TURNSTILE_SITE_KEY")),
+		TurnstileSecretKey:  strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")),
+		TurnstileRequired:   true,
 	}
 
 	var err error
@@ -80,8 +78,6 @@ func LoadConfig() (Config, error) {
 	if cfg.TrustedProxyCIDRs, err = parseCIDRList(os.Getenv("TRUSTED_PROXY_CIDRS")); err != nil {
 		return Config{}, fmt.Errorf("TRUSTED_PROXY_CIDRS: %w", err)
 	}
-	cfg.TurnstileAllowedHostnames = effectiveTurnstileHostnames(cfg)
-
 	return cfg, cfg.Validate()
 }
 
@@ -125,15 +121,6 @@ func (c Config) Validate() error {
 	}
 	if c.TurnstileRequired && c.TurnstileSecretKey == "" {
 		return errors.New("Turnstile keys are required (set TURNSTILE_REQUIRED=false only for local development)")
-	}
-	turnstileHostnames := effectiveTurnstileHostnames(c)
-	if c.TurnstileSecretKey != "" && len(turnstileHostnames) == 0 {
-		return errors.New("TURNSTILE_ALLOWED_HOSTNAMES is required when Turnstile is enabled")
-	}
-	for _, hostname := range turnstileHostnames {
-		if err := validateHostname(hostname); err != nil {
-			return fmt.Errorf("TURNSTILE_ALLOWED_HOSTNAMES: %w", err)
-		}
 	}
 	for _, prefix := range c.TrustedProxyCIDRs {
 		if !prefix.IsValid() {
@@ -183,38 +170,4 @@ func parseCIDRList(raw string) ([]netip.Prefix, error) {
 		prefixes = append(prefixes, prefix.Masked())
 	}
 	return prefixes, nil
-}
-
-func normalizeHostname(hostname string) string {
-	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
-}
-
-func effectiveTurnstileHostnames(cfg Config) []string {
-	hostnames := make([]string, 0, len(cfg.TurnstileAllowedHostnames))
-	for _, hostname := range cfg.TurnstileAllowedHostnames {
-		if normalized := normalizeHostname(hostname); normalized != "" {
-			hostnames = append(hostnames, normalized)
-		}
-	}
-	return hostnames
-}
-
-func validateHostname(hostname string) error {
-	normalized := normalizeHostname(hostname)
-	if normalized == "" || len(normalized) > 253 || strings.ContainsAny(normalized, "/\\@: \t\r\n") {
-		return fmt.Errorf("invalid hostname %q", hostname)
-	}
-	for _, label := range strings.Split(normalized, ".") {
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return fmt.Errorf("invalid hostname %q", hostname)
-		}
-		for _, character := range label {
-			if !((character >= 'a' && character <= 'z') ||
-				(character >= 'A' && character <= 'Z') ||
-				(character >= '0' && character <= '9') || character == '-') {
-				return fmt.Errorf("invalid hostname %q", hostname)
-			}
-		}
-	}
-	return nil
 }

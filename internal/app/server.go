@@ -60,7 +60,7 @@ func NewHandler(cfg Config, store *Store, logger *slog.Logger) (http.Handler, er
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
 	}
-	challenge, err := newChallengeVerifier(cfg)
+	challenge, err := newChallengeVerifier(cfg, store)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Turnstile: %w", err)
 	}

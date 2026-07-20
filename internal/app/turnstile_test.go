@@ -24,7 +24,7 @@ func TestTurnstileVerifierSuccess(t *testing.T) {
 		body, _ := json.Marshal(turnstileResponse{Success: true, Hostname: "LOGIN.EXAMPLE.TEST.", Action: "register"})
 		return testHTTPResponse(http.StatusOK, string(body)), nil
 	})}
-	verifier, err := newTurnstileVerifier("test-secret", []string{"login.example.test"}, client, "http://turnstile.test/verify")
+	verifier, err := newTurnstileVerifier("test-secret", fixedTurnstileHostname("login.example.test"), client, "http://turnstile.test/verify")
 	if err != nil {
 		t.Fatalf("newTurnstileVerifier: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestTurnstileVerifierRejectsInvalidChallenge(t *testing.T) {
 			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return testHTTPResponse(http.StatusOK, string(body)), nil
 			})}
-			verifier, err := newTurnstileVerifier("test-secret", []string{"login.example.test"}, client, "http://turnstile.test/verify")
+			verifier, err := newTurnstileVerifier("test-secret", fixedTurnstileHostname("login.example.test"), client, "http://turnstile.test/verify")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -100,7 +100,7 @@ func TestTurnstileVerifierFailsClosedOnServiceErrors(t *testing.T) {
 					return testHTTPResponse(test.status, test.body), nil
 				})}
 			}
-			verifier, err := newTurnstileVerifier("test-secret", []string{"login.example.test"}, client, "http://turnstile.test/verify")
+			verifier, err := newTurnstileVerifier("test-secret", fixedTurnstileHostname("login.example.test"), client, "http://turnstile.test/verify")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,7 +128,7 @@ func testHTTPResponse(status int, body string) *http.Response {
 }
 
 func TestChallengeVerifierNoopWhenUnconfigured(t *testing.T) {
-	verifier, err := newChallengeVerifier(Config{})
+	verifier, err := newChallengeVerifier(Config{}, nil)
 	if err != nil {
 		t.Fatalf("newChallengeVerifier: %v", err)
 	}
@@ -138,16 +138,16 @@ func TestChallengeVerifierNoopWhenUnconfigured(t *testing.T) {
 }
 
 func TestChallengeVerifierRequiresConfiguredKeys(t *testing.T) {
-	if _, err := newChallengeVerifier(Config{TurnstileRequired: true}); err == nil {
+	if _, err := newChallengeVerifier(Config{TurnstileRequired: true}, nil); err == nil {
 		t.Fatal("newChallengeVerifier accepted missing required keys")
 	}
 }
 
 func TestTurnstileVerifierValidatesInputs(t *testing.T) {
 	if _, err := newTurnstileVerifier("secret", nil, http.DefaultClient, defaultTurnstileEndpoint); err == nil {
-		t.Fatal("constructor accepted an empty hostname list")
+		t.Fatal("constructor accepted a missing hostname policy")
 	}
-	verifier, err := newTurnstileVerifier("secret", []string{"login.example.test"}, http.DefaultClient, defaultTurnstileEndpoint)
+	verifier, err := newTurnstileVerifier("secret", fixedTurnstileHostname("login.example.test"), http.DefaultClient, defaultTurnstileEndpoint)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,5 +158,59 @@ func TestTurnstileVerifierValidatesInputs(t *testing.T) {
 	}
 	if err := verifier.Verify(context.Background(), "token", "not-an-ip", "register"); !errors.Is(err, errChallengeInvalid) {
 		t.Errorf("Verify invalid IP error = %v", err)
+	}
+}
+
+func TestTurnstileVerifierFollowsPrimaryDomain(t *testing.T) {
+	store := testStore(t)
+	responseHostname := "setup.example.test"
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		body, _ := json.Marshal(turnstileResponse{
+			Success: true, Hostname: responseHostname, Action: "register",
+		})
+		return testHTTPResponse(http.StatusOK, string(body)), nil
+	})}
+	verifier, err := newTurnstileVerifier(
+		"test-secret",
+		primaryDomainTurnstileHostname(store),
+		client,
+		"http://turnstile.test/verify",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	if err := verifier.Verify(ctx, "challenge-token", "", "register"); err != nil {
+		t.Fatalf("Verify without a primary domain: %v", err)
+	}
+	if _, err := store.CreateDomain(ctx, DomainInput{
+		BaseURL: "https://main.example.test", AccessScope: "users", Enabled: true, IsPrimary: true,
+	}); err != nil {
+		t.Fatalf("CreateDomain: %v", err)
+	}
+
+	if err := verifier.Verify(ctx, "challenge-token", "", "register"); !errors.Is(err, errChallengeInvalid) {
+		t.Fatalf("Verify on a non-primary hostname error = %v, want errChallengeInvalid", err)
+	}
+	responseHostname = "MAIN.EXAMPLE.TEST."
+	if err := verifier.Verify(ctx, "challenge-token", "", "register"); err != nil {
+		t.Fatalf("Verify on the primary hostname: %v", err)
+	}
+
+	if _, err := store.CreateDomain(ctx, DomainInput{
+		BaseURL: "https://new-main.example.test:8443", AccessScope: "users", Enabled: true, IsPrimary: true,
+	}); err != nil {
+		t.Fatalf("switch primary domain: %v", err)
+	}
+	responseHostname = "new-main.example.test"
+	if err := verifier.Verify(ctx, "challenge-token", "", "register"); err != nil {
+		t.Fatalf("Verify after switching the primary domain: %v", err)
+	}
+}
+
+func fixedTurnstileHostname(hostname string) turnstileHostnamePolicy {
+	return func(context.Context) (string, bool, error) {
+		return normalizeHostname(hostname), true, nil
 	}
 }
