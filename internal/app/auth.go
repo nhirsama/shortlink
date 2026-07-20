@@ -13,54 +13,63 @@ import (
 	"time"
 )
 
-const sessionCookieName = "shortlink_admin"
+const sessionCookieName = "shortlink_session"
 
 var errInvalidSession = errors.New("invalid session")
 
 type sessionClaims struct {
-	Username string `json:"u"`
-	Expires  int64  `json:"e"`
-	Nonce    string `json:"n"`
+	UserID         int64  `json:"uid"`
+	SessionVersion int64  `json:"sv"`
+	Expires        int64  `json:"exp"`
+	Nonce          string `json:"nonce"`
 }
 
 type sessionManager struct {
-	username     string
-	usernameHash [sha256.Size]byte
-	passwordHash [sha256.Size]byte
-	secret       []byte
-	ttl          time.Duration
-	secure       bool
-	now          func() time.Time
+	username           string
+	usernameHash       [sha256.Size]byte
+	legacyPasswordHash [sha256.Size]byte
+	secret             []byte
+	ttl                time.Duration
+	secure             bool
+	now                func() time.Time
 }
 
 func newSessionManager(cfg Config) *sessionManager {
 	return &sessionManager{
-		username:     cfg.AdminUsername,
-		usernameHash: sha256.Sum256([]byte(cfg.AdminUsername)),
-		passwordHash: sha256.Sum256([]byte(cfg.AdminPassword)),
-		secret:       []byte(cfg.SessionSecret),
-		ttl:          cfg.SessionTTL,
-		secure:       cfg.CookieSecure,
-		now:          time.Now,
+		username:           cfg.AdminUsername,
+		usernameHash:       sha256.Sum256([]byte(cfg.AdminUsername)),
+		legacyPasswordHash: sha256.Sum256([]byte(cfg.AdminPassword)),
+		secret:             []byte(cfg.SessionSecret),
+		ttl:                cfg.SessionTTL,
+		secure:             cfg.CookieSecure,
+		now:                time.Now,
 	}
 }
 
+// credentialsMatch is retained for source compatibility with the first
+// release. Production login resolves a database user and verifies its PBKDF2
+// hash instead.
 func (s *sessionManager) credentialsMatch(username, password string) bool {
-	actualUser := sha256.Sum256([]byte(username))
-	actualPassword := sha256.Sum256([]byte(password))
-	return subtle.ConstantTimeCompare(s.usernameHash[:], actualUser[:]) == 1 &&
-		subtle.ConstantTimeCompare(s.passwordHash[:], actualPassword[:]) == 1
+	usernameHash := sha256.Sum256([]byte(username))
+	passwordHash := sha256.Sum256([]byte(password))
+	return subtle.ConstantTimeCompare(s.usernameHash[:], usernameHash[:]) == 1 &&
+		subtle.ConstantTimeCompare(s.legacyPasswordHash[:], passwordHash[:]) == 1
 }
 
-func (s *sessionManager) issue(w http.ResponseWriter) error {
+func (s *sessionManager) issue(w http.ResponseWriter, identity ...int64) error {
+	userID, sessionVersion := int64(1), int64(1)
+	if len(identity) >= 2 {
+		userID, sessionVersion = identity[0], identity[1]
+	}
 	nonce := make([]byte, 18)
 	if _, err := rand.Read(nonce); err != nil {
 		return err
 	}
 	claims := sessionClaims{
-		Username: s.username,
-		Expires:  s.now().Add(s.ttl).Unix(),
-		Nonce:    base64.RawURLEncoding.EncodeToString(nonce),
+		UserID:         userID,
+		SessionVersion: sessionVersion,
+		Expires:        s.now().Add(s.ttl).Unix(),
+		Nonce:          base64.RawURLEncoding.EncodeToString(nonce),
 	}
 	payload, err := json.Marshal(claims)
 	if err != nil {
@@ -69,13 +78,12 @@ func (s *sessionManager) issue(w http.ResponseWriter) error {
 
 	encodedPayload := base64.RawURLEncoding.EncodeToString(payload)
 	mac := hmac.New(sha256.New, s.secret)
-	mac.Write([]byte(encodedPayload))
+	_, _ = mac.Write([]byte(encodedPayload))
 	signature := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	token := encodedPayload + "." + signature
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
-		Value:    token,
+		Value:    encodedPayload + "." + signature,
 		Path:     "/",
 		MaxAge:   int(s.ttl.Seconds()),
 		HttpOnly: true,
@@ -83,6 +91,11 @@ func (s *sessionManager) issue(w http.ResponseWriter) error {
 		SameSite: http.SameSiteStrictMode,
 	})
 	return nil
+}
+
+func (s *sessionManager) authenticated(r *http.Request) bool {
+	_, err := s.claims(r)
+	return err == nil
 }
 
 func (s *sessionManager) clear(w http.ResponseWriter) {
@@ -97,18 +110,17 @@ func (s *sessionManager) clear(w http.ResponseWriter) {
 	})
 }
 
-func (s *sessionManager) authenticated(r *http.Request) bool {
+func (s *sessionManager) claims(r *http.Request) (sessionClaims, error) {
 	cookie, err := r.Cookie(sessionCookieName)
 	if err != nil {
-		return false
+		return sessionClaims{}, errInvalidSession
 	}
-	_, err = s.verify(cookie.Value)
-	return err == nil
+	return s.verify(cookie.Value)
 }
 
 func (s *sessionManager) verify(token string) (sessionClaims, error) {
 	payloadPart, signaturePart, found := strings.Cut(token, ".")
-	if !found {
+	if !found || payloadPart == "" || signaturePart == "" {
 		return sessionClaims{}, errInvalidSession
 	}
 
@@ -130,7 +142,7 @@ func (s *sessionManager) verify(token string) (sessionClaims, error) {
 	if err := json.Unmarshal(payload, &claims); err != nil {
 		return sessionClaims{}, errInvalidSession
 	}
-	if claims.Username != s.username || claims.Expires <= s.now().Unix() || claims.Nonce == "" {
+	if claims.UserID <= 0 || claims.SessionVersion <= 0 || claims.Expires <= s.now().Unix() || claims.Nonce == "" {
 		return sessionClaims{}, errInvalidSession
 	}
 	return claims, nil

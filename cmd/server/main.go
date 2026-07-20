@@ -34,6 +34,9 @@ func main() {
 		logger.Error("initialize server", "error", err)
 		os.Exit(1)
 	}
+	cleanupCtx, stopCleanup := context.WithCancel(context.Background())
+	defer stopCleanup()
+	go app.RunExpiredLinkCleanup(cleanupCtx, store, logger)
 
 	server := &http.Server{
 		Addr:              cfg.Addr,
@@ -45,7 +48,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("server started", "addr", cfg.Addr, "public_base_url", cfg.PublicBaseURL)
+		logger.Info("server started", "addr", cfg.Addr)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("http server", "error", err)
 			os.Exit(1)
@@ -55,6 +58,7 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
+	stopCleanup()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

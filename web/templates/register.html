@@ -1,0 +1,54 @@
+{{define "register.html"}}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>注册 · Shortlink</title>
+  <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
+</head>
+<body class="auth-page">
+  <main class="auth-shell">
+    <section class="auth-panel" aria-labelledby="register-title">
+      <a class="auth-brand" href="/" aria-label="Shortlink">
+        <span class="brand-mark" aria-hidden="true">S</span>
+        <span>Shortlink</span>
+      </a>
+      <div class="auth-heading">
+        <h1 id="register-title">创建账号</h1>
+        <p class="muted">注册后即可创建和管理短链接</p>
+      </div>
+      {{if .Error}}
+        <div class="alert alert-error" role="alert">{{.Error}}</div>
+      {{end}}
+      {{if .RegistrationEnabled}}<form method="post" action="/register" class="stack-form" data-registration-form>
+        <label class="field-label">
+          <span>账号</span>
+          <input name="username" value="{{with .Values}}{{.Username}}{{end}}" autocomplete="username" minlength="3" maxlength="32" pattern="[A-Za-z0-9_.-]{3,32}" required autofocus>
+        </label>
+        <label class="field-label">
+          <span>密码</span>
+          <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+        </label>
+        <label class="field-label">
+          <span>确认密码</span>
+          <input name="password_confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+        </label>
+        {{if .TurnstileEnabled}}
+          <div class="verification-field">
+            <div class="cf-turnstile" data-sitekey="{{.TurnstileSiteKey}}" data-action="register" data-size="flexible" data-callback="registrationTurnstileCompleted" data-expired-callback="registrationTurnstileExpired" data-error-callback="registrationTurnstileFailed"></div>
+            <p id="registration-verification-status" class="field-status" role="status"></p>
+          </div>
+        {{end}}
+        <button class="button button-primary button-wide" type="submit" data-register-submit {{if .TurnstileEnabled}}disabled{{end}}>注册</button>
+      </form>{{end}}
+      <p class="auth-alternate">已有账号？<a href="/login">返回登录</a></p>
+    </section>
+  </main>
+  <script src="/static/auth.js?v={{.AssetVersion}}" defer></script>
+  {{if .TurnstileEnabled}}
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" defer></script>
+  {{end}}
+</body>
+</html>
+{{end}}

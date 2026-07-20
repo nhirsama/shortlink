@@ -4,111 +4,424 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>短链接管理 · Shortlink</title>
-  <link rel="stylesheet" href="/static/app.css">
+  <title>管理台 · Shortlink</title>
+  <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
 </head>
-<body data-base-url="{{.BaseURL}}">
+<body
+  data-role="{{.Role}}"
+  data-can-manage-domains="{{.CanManageDomains}}"
+  data-can-manage-settings="{{.CanManageSettings}}"
+  data-can-create-permanent="{{.CanCreatePermanent}}"
+  data-max-expiration-days="{{.Permissions.MaxExpirationDays}}"
+  data-turnstile-site-key="{{.TurnstileSiteKey}}">
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="/" aria-label="Shortlink 管理台">
-        <span class="brand-mark brand-mark-small" aria-hidden="true">↗</span>
+        <span class="brand-mark brand-mark-small" aria-hidden="true">S</span>
         <span>Shortlink</span>
       </a>
+      <nav class="view-tabs" aria-label="管理台视图">
+        <button class="view-tab is-active" type="button" data-view-target="links" aria-current="page">
+          <i data-lucide="link-2" aria-hidden="true"></i>
+          <span>链接</span>
+        </button>
+        {{if .CanManageDomains}}
+          <button class="view-tab" type="button" data-view-target="domains">
+            <i data-lucide="globe-2" aria-hidden="true"></i>
+            <span>域名</span>
+          </button>
+        {{end}}
+        {{if .CanManageSettings}}
+          <button class="view-tab" type="button" data-view-target="settings">
+            <i data-lucide="settings-2" aria-hidden="true"></i>
+            <span>设置</span>
+          </button>
+        {{end}}
+      </nav>
       <div class="topbar-actions">
-        <span class="account-name">{{.Username}}</span>
+        <div class="account-summary">
+          <strong>{{.Username}}</strong>
+          <span id="account-role">{{.Role}}</span>
+        </div>
         <form method="post" action="/logout">
-          <button class="button button-quiet" type="submit">退出</button>
+          <button class="button button-quiet button-icon-text" type="submit">
+            <i data-lucide="log-out" aria-hidden="true"></i>
+            <span>退出</span>
+          </button>
         </form>
       </div>
     </div>
   </header>
 
   <main class="main-shell">
-    <section class="page-heading">
-      <div>
-        <p class="eyebrow">LINKS</p>
-        <h1>短链接</h1>
-        <p class="muted">创建、编辑和管理跳转地址</p>
+    <section id="links-view" class="workspace-view" data-view="links">
+      <div class="page-heading">
+        <div>
+          <h1>短链接</h1>
+          <p class="muted">管理跳转地址、有效期与二维码</p>
+        </div>
+        <button id="new-link-button" class="button button-primary button-icon-text" type="button">
+          <i data-lucide="plus" aria-hidden="true"></i>
+          <span>新建短链接</span>
+        </button>
       </div>
-      <button id="new-link-button" class="button button-primary" type="button">新建短链接</button>
+
+      <section class="toolbar" aria-label="链接筛选">
+        <label class="search-field">
+          <i data-lucide="search" aria-hidden="true"></i>
+          <span class="sr-only">搜索链接</span>
+          <input id="search-input" type="search" placeholder="搜索短码、目标地址或用户" autocomplete="off">
+        </label>
+        <label class="compact-field">
+          <span class="sr-only">按域名筛选</span>
+          <select id="domain-filter">
+            <option value="">全部域名</option>
+          </select>
+        </label>
+        <div id="status-filter" class="segmented-control" aria-label="按状态筛选">
+          <button type="button" data-status="" aria-pressed="true">全部</button>
+          <button type="button" data-status="enabled" aria-pressed="false">启用</button>
+          <button type="button" data-status="disabled" aria-pressed="false">停用</button>
+          <button type="button" data-status="expired" aria-pressed="false">过期</button>
+        </div>
+        <span id="link-count" class="toolbar-count">0 条链接</span>
+      </section>
+
+      <section class="table-wrap link-table-wrap" aria-labelledby="link-count">
+        <table class="data-table link-table">
+          <thead>
+            <tr>
+              <th>短链接</th>
+              <th>目标地址</th>
+              <th>域名</th>
+              {{if .CanManageDomains}}<th class="owner-column">所有者</th>{{end}}
+              <th>状态</th>
+              <th>更新时间</th>
+              <th><span class="sr-only">操作</span></th>
+            </tr>
+          </thead>
+          <tbody id="links-body"></tbody>
+        </table>
+        <div id="links-empty" class="empty-state" hidden>
+          <div class="empty-icon" aria-hidden="true"><i data-lucide="link-2"></i></div>
+          <h2 id="links-empty-title">还没有短链接</h2>
+          <p id="links-empty-copy">创建第一个短链接，它会立即出现在这里。</p>
+          <button class="button button-secondary button-icon-text" type="button" data-empty-create>
+            <i data-lucide="plus" aria-hidden="true"></i>
+            <span>新建短链接</span>
+          </button>
+        </div>
+        <div id="links-state" class="data-state" role="status">
+          <span id="links-state-text">正在加载…</span>
+          <button id="retry-links" class="button button-secondary button-small" type="button" hidden>重试</button>
+        </div>
+      </section>
+      <nav id="links-pagination" class="pagination" aria-label="链接分页" hidden>
+        <label class="page-size-field">
+          <span>每页</span>
+          <select id="page-size">
+            <option value="20">20</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+        </label>
+        <span id="page-summary" class="muted"></span>
+        <div class="pagination-buttons">
+          <button id="previous-page" class="icon-button bordered" type="button" aria-label="上一页" title="上一页">
+            <i data-lucide="chevron-left" aria-hidden="true"></i>
+          </button>
+          <span id="page-number" aria-live="polite"></span>
+          <button id="next-page" class="icon-button bordered" type="button" aria-label="下一页" title="下一页">
+            <i data-lucide="chevron-right" aria-hidden="true"></i>
+          </button>
+        </div>
+      </nav>
     </section>
 
-    <section class="toolbar" aria-label="链接筛选">
-      <label class="search-field">
-        <span class="sr-only">搜索链接</span>
-        <input id="search-input" type="search" placeholder="搜索短码或目标地址" autocomplete="off">
-      </label>
-      <span id="link-count" class="toolbar-count">0 条链接</span>
-    </section>
+    {{if .CanManageDomains}}
+      <section id="domains-view" class="workspace-view" data-view="domains" hidden>
+        <div class="page-heading">
+          <div>
+            <h1>域名</h1>
+            <p class="muted">配置短链接域名及用户可用范围</p>
+          </div>
+          <button id="new-domain-button" class="button button-primary button-icon-text" type="button">
+            <i data-lucide="plus" aria-hidden="true"></i>
+            <span>添加域名</span>
+          </button>
+        </div>
+        <section class="table-wrap" aria-label="域名列表">
+          <table class="data-table domain-table">
+            <thead>
+              <tr>
+                <th>域名</th>
+                <th>使用权限</th>
+                <th>状态</th>
+                <th>关联链接</th>
+                <th>Cloudflare Zone ID</th>
+                <th><span class="sr-only">操作</span></th>
+              </tr>
+            </thead>
+            <tbody id="domains-body"></tbody>
+          </table>
+          <div id="domains-empty" class="empty-state" hidden>
+            <div class="empty-icon" aria-hidden="true"><i data-lucide="globe-2"></i></div>
+            <h2>还没有域名</h2>
+            <p>添加域名后即可用于创建短链接。</p>
+            <button class="button button-secondary button-icon-text" type="button" data-empty-domain-create>
+              <i data-lucide="plus" aria-hidden="true"></i>
+              <span>添加域名</span>
+            </button>
+          </div>
+          <div id="domains-state" class="data-state" role="status">
+            <span id="domains-state-text">正在加载…</span>
+            <button id="retry-domains" class="button button-secondary button-small" type="button" hidden>重试</button>
+          </div>
+        </section>
+      </section>
+    {{end}}
 
-    <section class="table-wrap" aria-live="polite">
-      <table>
-        <thead>
-          <tr>
-            <th>短链接</th>
-            <th>目标地址</th>
-            <th>状态</th>
-            <th>更新时间</th>
-            <th><span class="sr-only">操作</span></th>
-          </tr>
-        </thead>
-        <tbody id="links-body"></tbody>
-      </table>
-      <div id="empty-state" class="empty-state" hidden>
-        <div class="empty-icon" aria-hidden="true">↗</div>
-        <h2>还没有短链接</h2>
-        <p>创建第一个短链接，它会立即出现在这里。</p>
-        <button class="button button-secondary" type="button" data-empty-create>新建短链接</button>
-      </div>
-      <div id="loading-state" class="loading-state">正在加载…</div>
-    </section>
+    {{if .CanManageSettings}}
+      <section id="settings-view" class="workspace-view settings-view" data-view="settings" hidden>
+        <div class="page-heading">
+          <div>
+            <h1>设置</h1>
+            <p class="muted">管理注册、请求限速、清理任务和边缘缓存</p>
+          </div>
+        </div>
+        <form id="settings-form" class="settings-form">
+          <div id="settings-error" class="alert alert-error" role="alert" hidden></div>
+          <section class="settings-section" aria-labelledby="registration-settings-title">
+            <div class="settings-section-heading">
+              <h2 id="registration-settings-title">用户注册</h2>
+            </div>
+            <label class="switch-row settings-row">
+              <span>
+                <strong>开放注册</strong>
+                <small>关闭后不再接受新账号注册</small>
+              </span>
+              <input id="registration-enabled" type="checkbox" role="switch">
+            </label>
+          </section>
+          <section class="settings-section" aria-labelledby="rate-settings-title">
+            <div class="settings-section-heading">
+              <h2 id="rate-settings-title">请求限速</h2>
+            </div>
+            <label class="settings-row numeric-setting">
+              <span><strong>全局请求</strong></span>
+              <span class="number-input"><input id="rate-limit-global" type="number" min="0" max="1000000" required><span>次/分钟</span></span>
+            </label>
+            <label class="settings-row numeric-setting">
+              <span><strong>登录请求</strong></span>
+              <span class="number-input"><input id="rate-limit-login" type="number" min="0" max="1000000" required><span>次/分钟</span></span>
+            </label>
+            <label class="settings-row numeric-setting">
+              <span><strong>注册请求</strong></span>
+              <span class="number-input"><input id="rate-limit-register" type="number" min="0" max="1000000" required><span>次/小时</span></span>
+            </label>
+            <label class="settings-row numeric-setting">
+              <span><strong>创建短链接</strong></span>
+              <span class="number-input"><input id="rate-limit-link-create" type="number" min="0" max="1000000" required><span>次/分钟</span></span>
+            </label>
+            <label class="settings-row numeric-setting">
+              <span><strong>写入操作</strong></span>
+              <span class="number-input"><input id="rate-limit-write" type="number" min="0" max="1000000" required><span>次/分钟</span></span>
+            </label>
+          </section>
+          <section class="settings-section" aria-labelledby="cleanup-settings-title">
+            <div class="settings-section-heading">
+              <h2 id="cleanup-settings-title">定时清理</h2>
+            </div>
+            <label class="settings-row numeric-setting">
+              <span>
+                <strong>每日执行时间</strong>
+                <small>使用服务器本地时区</small>
+              </span>
+              <span class="number-input"><input id="cleanup-hour" type="number" min="0" max="23" required><span>点</span></span>
+            </label>
+          </section>
+          <section class="settings-section" aria-labelledby="cache-settings-title">
+            <div class="settings-section-heading">
+              <h2 id="cache-settings-title">边缘缓存</h2>
+            </div>
+            <label class="settings-row numeric-setting">
+              <span>
+                <strong>跳转缓存时间</strong>
+                <small>到期链接会自动缩短缓存时间；设为 0 可关闭边缘缓存</small>
+              </span>
+              <span class="number-input"><input id="cloudflare-edge-ttl" type="number" min="0" max="86400" required><span>秒</span></span>
+            </label>
+          </section>
+          <div class="settings-actions">
+            <span id="settings-feedback" class="form-feedback" role="status"></span>
+            <button id="save-settings" class="button button-primary button-icon-text" type="submit">
+              <i data-lucide="save" aria-hidden="true"></i>
+              <span>保存设置</span>
+            </button>
+          </div>
+        </form>
+        <div id="settings-loading" class="data-state" role="status">正在加载…</div>
+      </section>
+    {{end}}
   </main>
 
   <dialog id="link-dialog" class="dialog">
     <form id="link-form" method="dialog" class="dialog-panel">
       <div class="dialog-header">
         <div>
-          <p class="eyebrow" id="dialog-eyebrow">NEW LINK</p>
-          <h2 id="dialog-title">新建短链接</h2>
+          <p class="dialog-kicker" id="link-dialog-kicker">新链接</p>
+          <h2 id="link-dialog-title">新建短链接</h2>
         </div>
-        <button class="icon-button" type="button" data-close-dialog aria-label="关闭">×</button>
+        <button class="icon-button" type="button" data-close-link aria-label="关闭" title="关闭">
+          <i data-lucide="x" aria-hidden="true"></i>
+        </button>
       </div>
-      <div id="form-error" class="alert alert-error" role="alert" hidden></div>
+      <div id="link-form-error" class="alert alert-error" role="alert" hidden></div>
+      <label class="field-label">
+        <span>短链接域名</span>
+        <select id="link-domain" name="domain_id" required></select>
+      </label>
+      <output id="short-url-preview" class="url-preview">选择域名后生成短链接</output>
       <label class="field-label">
         <span>目标地址</span>
         <input id="target-url" name="target_url" type="url" placeholder="https://example.com/article" required autocomplete="off">
       </label>
+      <fieldset class="form-fieldset expiration-fieldset">
+        <legend>有效期</legend>
+        {{if .CanCreatePermanent}}
+          <div id="expiration-mode" class="segmented-control form-segmented">
+            <label><input type="radio" name="expiration_mode" value="limited" checked><span>按天数</span></label>
+            <label><input type="radio" name="expiration_mode" value="permanent"><span>永久</span></label>
+          </div>
+        {{end}}
+        <label id="expiration-days-field" class="number-field">
+          <input id="expiration-days" name="expires_in_days" type="number" min="1" max="365" value="30" required>
+          <span>天</span>
+        </label>
+      </fieldset>
       <label class="switch-row">
         <span>
           <strong>启用链接</strong>
-          <small>关闭后访问会返回 410</small>
+          <small>停用后访问会返回 410</small>
         </span>
-        <input id="enabled-input" type="checkbox" checked>
+        <input id="link-enabled" type="checkbox" role="switch" checked>
       </label>
+      <div id="link-verification" class="verification-field" hidden>
+        <span class="field-name">人机验证</span>
+        <div id="link-turnstile"></div>
+        <p id="link-verification-status" class="field-status" role="status"></p>
+      </div>
       <div class="dialog-footer">
-        <button class="button button-quiet" type="button" data-close-dialog>取消</button>
+        <button class="button button-quiet" type="button" data-close-link>取消</button>
         <button id="submit-link" class="button button-primary" type="submit">创建链接</button>
       </div>
     </form>
+  </dialog>
+
+  {{if .CanManageDomains}}
+    <dialog id="domain-dialog" class="dialog">
+      <form id="domain-form" method="dialog" class="dialog-panel">
+        <div class="dialog-header">
+          <div>
+            <p class="dialog-kicker" id="domain-dialog-kicker">新域名</p>
+            <h2 id="domain-dialog-title">添加域名</h2>
+          </div>
+          <button class="icon-button" type="button" data-close-domain aria-label="关闭" title="关闭">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div id="domain-form-error" class="alert alert-error" role="alert" hidden></div>
+        <label class="field-label">
+          <span>域名地址</span>
+          <input id="domain-base-url" name="base_url" type="url" placeholder="https://s.example.com" required autocomplete="off">
+        </label>
+        <fieldset class="form-fieldset">
+          <legend>使用权限</legend>
+          <div class="segmented-control form-segmented scope-control">
+            <label><input type="radio" name="access_scope" value="public" checked><span>所有用户</span></label>
+            <label><input type="radio" name="access_scope" value="admin"><span>仅管理员</span></label>
+          </div>
+        </fieldset>
+        <label class="field-label">
+          <span>Cloudflare Zone ID</span>
+          <input id="cloudflare-zone-id" name="cloudflare_zone_id" type="text" maxlength="64" autocomplete="off">
+        </label>
+        <label class="switch-row">
+          <span>
+            <strong>启用域名</strong>
+            <small>停用后不能用于创建或迁移链接</small>
+          </span>
+          <input id="domain-enabled" type="checkbox" role="switch" checked>
+        </label>
+        <label class="switch-row">
+          <span>
+            <strong>设为主域名</strong>
+            <small>登录和管理页面使用此域名，其他域名仅响应短链接</small>
+          </span>
+          <input id="domain-primary" type="checkbox" role="switch">
+        </label>
+        <div class="dialog-footer">
+          <button class="button button-quiet" type="button" data-close-domain>取消</button>
+          <button id="submit-domain" class="button button-primary" type="submit">添加域名</button>
+        </div>
+      </form>
+    </dialog>
+  {{end}}
+
+  <dialog id="confirm-dialog" class="dialog confirm-dialog">
+    <section class="dialog-panel">
+      <div class="confirm-icon" aria-hidden="true"><i data-lucide="triangle-alert"></i></div>
+      <h2 id="confirm-title">确认操作</h2>
+      <p id="confirm-message" class="muted"></p>
+      <div id="confirm-error" class="alert alert-error" role="alert" hidden></div>
+      <div class="dialog-footer">
+        <button class="button button-quiet" type="button" data-close-confirm>取消</button>
+        <button id="confirm-action" class="button button-danger" type="button">确认</button>
+      </div>
+    </section>
   </dialog>
 
   <dialog id="qr-dialog" class="dialog qr-dialog">
     <section class="dialog-panel qr-panel">
       <div class="dialog-header">
         <div>
-          <p class="eyebrow">SCAN &amp; SHARE</p>
-          <h2>扫码访问短链接</h2>
+          <p class="dialog-kicker">分享链接</p>
+          <h2>二维码</h2>
         </div>
-        <button class="icon-button" type="button" data-close-qr aria-label="关闭">×</button>
+        <button class="icon-button" type="button" data-close-qr aria-label="关闭" title="关闭">
+          <i data-lucide="x" aria-hidden="true"></i>
+        </button>
       </div>
-      <div class="qr-content">
-        <img id="qr-image" class="qr-image" alt="短链接二维码">
+      <div class="qr-layout">
+        <div>
+          <div id="qr-preview" class="qr-preview" role="img" aria-label="短链接二维码"></div>
+          <p id="qr-error" class="field-status field-status-error" role="status"></p>
+        </div>
         <div class="qr-details">
+          <fieldset class="qr-style-picker">
+            <legend>二维码样式</legend>
+            <div class="qr-style-options">
+              <label><input type="radio" name="qr_style" value="classic" checked><span class="qr-style-swatch swatch-classic" aria-hidden="true"></span><span>经典</span></label>
+              <label><input type="radio" name="qr_style" value="rounded"><span class="qr-style-swatch swatch-rounded" aria-hidden="true"></span><span>圆角</span></label>
+              <label><input type="radio" name="qr_style" value="dots"><span class="qr-style-swatch swatch-dots" aria-hidden="true"></span><span>点阵</span></label>
+              <label><input type="radio" name="qr_style" value="brand"><span class="qr-style-swatch swatch-brand" aria-hidden="true"></span><span>品牌蓝</span></label>
+            </div>
+          </fieldset>
           <a id="result-url" class="result-url" target="_blank" rel="noreferrer"></a>
           <p id="result-target" class="muted result-target"></p>
-          <div class="button-row">
-            <button id="copy-link" class="button button-primary" type="button">复制链接</button>
-            <a id="download-qr" class="button button-secondary" download>下载二维码</a>
+          <div class="button-row qr-actions">
+            <button id="copy-link" class="button button-primary button-icon-text" type="button">
+              <i data-lucide="copy" aria-hidden="true"></i>
+              <span>复制链接</span>
+            </button>
+            <button id="download-qr-png" class="button button-secondary button-icon-text" type="button">
+              <i data-lucide="download" aria-hidden="true"></i>
+              <span>PNG</span>
+            </button>
+            <button id="download-qr-svg" class="button button-secondary button-icon-text" type="button">
+              <i data-lucide="file-code-2" aria-hidden="true"></i>
+              <span>SVG</span>
+            </button>
           </div>
           <span id="copy-feedback" class="copy-feedback" role="status"></span>
         </div>
@@ -116,7 +429,11 @@
     </section>
   </dialog>
 
-  <script src="/static/app.js" defer></script>
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+
+  <script src="/static/vendor/qr-code-styling.js?v=1.9.2" defer></script>
+  <script src="/static/vendor/lucide.min.js?v=0.468.0" defer></script>
+  <script src="/static/app.js?v={{.AssetVersion}}" defer></script>
 </body>
 </html>
 {{end}}

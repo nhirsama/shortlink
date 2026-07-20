@@ -1,0 +1,27 @@
+{{define "not_found.html"}}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>页面不存在 · Shortlink</title>
+  <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
+</head>
+<body class="not-found-page">
+  <main class="not-found-shell">
+    <section class="not-found-panel" aria-labelledby="not-found-title">
+      <a class="auth-brand" href="{{if .PrimaryURL}}{{.PrimaryURL}}{{else}}/{{end}}" aria-label="Shortlink">
+        <span class="brand-mark" aria-hidden="true">S</span>
+        <span>Shortlink</span>
+      </a>
+      <p class="not-found-status">404</p>
+      <h1 id="not-found-title">页面不存在</h1>
+      <p class="muted">没有找到对应的短链接。</p>
+      {{if .PrimaryURL}}
+        <a class="button button-primary not-found-action" href="{{.PrimaryURL}}">返回主域名</a>
+      {{end}}
+    </section>
+  </main>
+</body>
+</html>
+{{end}}

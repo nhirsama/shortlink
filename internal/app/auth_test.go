@@ -32,7 +32,7 @@ func TestSessionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
-	if claims.Username != manager.username || claims.Expires != now.Add(manager.ttl).Unix() || claims.Nonce == "" {
+	if claims.Expires != now.Add(manager.ttl).Unix() || claims.Nonce == "" {
 		t.Fatalf("unexpected claims: %+v", claims)
 	}
 

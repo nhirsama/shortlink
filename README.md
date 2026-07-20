@@ -1,10 +1,10 @@
 # Shortlink
 
-轻量的自建短链接服务：Go、SQLite、内嵌管理页面和二维码。创建界面需要管理员登录，公共短链接不需要登录。
+一个自托管的短链接管理台：Go、SQLite、角色权限、Cloudflare Turnstile、域名管理和前端二维码生成。公共跳转不需要登录；管理台支持注册用户和管理员分级操作。
 
-## 本地运行
+## 快速开始
 
-需要 Go 1.24 或更高版本。复制环境变量示例并修改密钥：
+需要 Go 1.24 或更高版本。复制环境变量示例并替换管理员密码、两组签名密钥和 Turnstile 配置；仅本地调试可将 `TURNSTILE_REQUIRED` 改为 `false`：
 
 ```bash
 cp .env.example .env
@@ -14,101 +14,123 @@ set +a
 go run ./cmd/server
 ```
 
-打开 <http://127.0.0.1:8080>，使用 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD` 登录。
+打开 `http://127.0.0.1:8080/login`。首次启动会把 `ADMIN_USERNAME`/`ADMIN_PASSWORD` 写入数据库作为管理员引导账号。登录后在“域名”页添加一个或多个实际访问域名，再创建短链接。
+
+`PUBLIC_BASE_URL` 已不再是运行时必需项。它只作为旧版本数据库迁移时的可选一次性归属地址；新部署可以留空。短链接地址始终来自数据库里的域名记录，不接受请求 `Host` 头拼接。
 
 生产环境至少需要替换：
 
-- `ADMIN_PASSWORD`
+- `ADMIN_PASSWORD`（12 到 128 字节）
 - `SESSION_SECRET`
 - `SHORT_CODE_SECRET`
-- `PUBLIC_BASE_URL`
+- `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY`
+- `TURNSTILE_ALLOWED_HOSTNAMES`
 
-`PUBLIC_BASE_URL` 应填写用户实际访问的短域名（例如 CNAME 指向源站的 A 域名），不要填写内部源站域名。这样二维码和生成的短链接都会使用正确的公开域名。
+## 注册与 Turnstile
 
-生成随机密钥示例：
+管理员可以在“设置”中关闭公开注册。注册和每次新建短链接都必须通过 Cloudflare Turnstile；编辑、删除和域名管理不重复挑战。服务端默认要求配置密钥，并向 Cloudflare Siteverify 严格检查 `success`、`action` 和 hostname：
 
-```bash
-openssl rand -base64 32
+```text
+TURNSTILE_REQUIRED=true
+TURNSTILE_SITE_KEY=...
+TURNSTILE_SECRET_KEY=...
+TURNSTILE_ALLOWED_HOSTNAMES=short.example.com,admin.example.com
 ```
+
+只有本地开发可以显式设置 `TURNSTILE_REQUIRED=false` 使用 noop 验证器；默认值 `true` 会在密钥缺失时拒绝启动，避免部署漏配后静默绕过。JSON Content-Type 会在服务端校验，不能只绕过前端控件。
+
+## 域名、角色与短链
+
+内置 `admin` 和 `user` 两个角色，底层使用 `roles`、`permissions`、`role_permissions` 表及 `Actor.HasPermission` 接口。Store 已提供按角色创建用户、切换角色并使旧会话失效的入口，域名也保留 `required_permission`，后续增加角色无需改变会话格式或链接表结构。
+
+- 普通用户只能查看和修改自己的链接，只能选择“所有用户”域名。
+- 管理员可以管理全部链接、使用管理员域名、创建永久链接，并拥有域名和设置管理权限。
+- 普通用户有效期为 1 到 365 天；管理员可以选择同样的天数或“永久”。过期链接立即返回 410，后台按“设置”中的本地小时每天清理一次。
+- 删除域名是软删除。管理台会显示受影响链接数量并要求二次确认；链接不会被删除，而会显示“域名失效”，用户可编辑切换到其他可用域名或删除链接。
+- 跳转按规范化的 `Host + code` 查询，未知域名不会解析已有短码。
+
+管理员可以在域名编辑框中把一个启用域名设为主域名。主域名提供登录、注册、管理台和 API；其他域名只响应绑定在该域名上的有效短码，访问其他路径会显示带“返回主域名”按钮的 404 页面。切换主域名只修改 `domains.is_primary`，不会修改任何链接的 `domain_id` 或公开 URL。删除主域名时会自动选择 ID 最小的其他启用域名作为替代；没有可用域名时回到未设置主域名状态，便于管理员重新配置。
+
+## 数据库设置
+
+以下运行参数保存在 `app_settings`，管理员可在“设置”页修改，不需要重启：
+
+```text
+registration_enabled
+rate_limit_global_per_minute
+rate_limit_login_per_minute
+rate_limit_register_per_hour
+rate_limit_link_create_per_minute
+rate_limit_write_per_minute
+cleanup_hour
+cloudflare_edge_ttl_seconds
+```
+
+限速按客户端 IP、用户和接口类别使用并发安全 token bucket；达到限制返回 `429` 和 `Retry-After`。客户端 IP 默认只使用 TCP 对端地址，只有 `TRUSTED_PROXY_CIDRS` 中的反向代理才能提供 `X-Forwarded-For`。不要直接信任用户提交的 `CF-Connecting-IP`。
 
 ## API
 
-除公共跳转外，API 都需要管理员 Cookie：
+登录 Cookie 需要用于管理 API。写入 API 必须使用 `Content-Type: application/json`；服务端不校验 `Origin` 或 `Sec-Fetch-Site`。
 
 ```text
+POST   /register
+POST   /login
+GET    /api/domains
 POST   /api/links
-GET    /api/links
+GET    /api/links?page=1&page_size=20&search=&domain_id=&status=
 GET    /api/links/{code}
 PUT    /api/links/{code}
 DELETE /api/links/{code}
 GET    /api/links/{code}/qr.png
+GET    /api/admin/domains
+POST   /api/admin/domains
+PUT    /api/admin/domains/{id}
+DELETE /api/admin/domains/{id}
+GET    /api/admin/settings
+PUT    /api/admin/settings
 ```
 
-创建：
+域名创建和更新请求使用 `is_primary: true` 设置主域名；数据库唯一索引保证同一时间最多只有一个未删除的主域名。
+
+创建请求示例（普通用户）：
 
 ```bash
-curl -b cookie.txt -c cookie.txt -X POST http://127.0.0.1:8080/api/links \
-  -H 'Content-Type: application/json' \
-  -d '{"target_url":"https://example.com/article"}'
+curl -b cookie.txt -c cookie.txt -X POST http://127.0.0.1:8080/api/links \\
+  -H 'Content-Type: application/json' \\
+  -d '{"target_url":"https://example.com/article","domain_id":2,"expires_in_days":30,"turnstile_token":"..."}'
 ```
 
-短码由 `HMAC-SHA256(SHORT_CODE_SECRET, 自增 ID + 碰撞序号)` 映射为 8 位 Base62 字符。目标地址修改后短码不变。
+管理员永久链接把 `expires_in_days` 换成 `permanent:true`。短码仍由 `HMAC-SHA256(SHORT_CODE_SECRET, 自增 ID + 碰撞序号)` 映射为 8 位 Base62 字符。
 
-## Cloudflare
+## 二维码
 
-应用已经为公开跳转设置了 Cloudflare 专用缓存响应头：
+管理台默认使用本地锁版本的 `qr-code-styling` 在浏览器生成二维码，不把短链接内容发给额外服务。内置经典、圆角、点阵和品牌蓝四种样式，可下载 PNG 或 SVG；后端 `/qr.png` 保留为无 JavaScript/API 回退。
 
-- 浏览器使用 `Cache-Control: no-cache`，修改后会重新验证
-- Cloudflare 边缘默认缓存 `CF_EDGE_TTL`（默认 5 分钟）
-- `stale-while-revalidate=30` 避免热点链接在过期瞬间回源
-- 管理页面、登录、API 和二维码全部 `no-store`
+## Cloudflare 缓存清理
 
-在 Cloudflare Cache Rules 中创建一条规则：
+为精确清理更新、删除和域名删除后的旧地址，设置：
 
 ```text
-条件：目标主机等于短链接域名
-操作：Eligible for cache
-Edge TTL：Respect origin cache-control headers
-```
-
-不要使用“忽略所有源站缓存控制”的 Edge TTL，否则会把管理页面缓存到公共边缘。应用返回的 `/`、`/login` 和 `/api/*` 都是 `no-store`。
-
-需要更新或删除链接后立即清理边缘缓存时，配置：
-
-```text
-CLOUDFLARE_ZONE_ID=...
 CLOUDFLARE_API_TOKEN=...
 ```
 
-Token 只需要该 Zone 的 `Cache Purge` 权限。应用会调用精确 URL 清理，不会清空整个 Zone。未配置时仍会等待边缘 TTL 自然过期。
+每个域名在管理台保存自己的 Zone ID；Token 只需要对应 Zone 的 Cache Purge 权限。应用会分批提交精确 URL，并检查 Cloudflare JSON 响应中的 `success`。未配置 Token 或域名 Zone ID 时会等待数据库设置的边缘 TTL 自然过期。
 
 ## 部署
 
-可以用单个二进制运行，并把 `data/` 持久化。Caddy 反向代理示例见 `Caddyfile.example`，它负责 HTTPS，Go 服务只监听本地端口。
-
-Docker 构建：
+可以用单个二进制运行，并持久化 `data/links.db`。Docker：
 
 ```bash
 docker build -t shortlink .
 docker run --rm -p 8080:8080 -v "$PWD/data:/app/data" --env-file .env shortlink
 ```
 
-Docker Compose：
+反向代理负责 HTTPS、连接数和带宽级限制；Go 进程同时提供接口级限速。SQLite 使用 WAL，备份时建议短暂停止服务后复制数据库，或使用 SQLite 在线备份工具。
+
+## 检查
 
 ```bash
-cp .env.example .env
-# 修改 .env 中的域名、密码和密钥
-docker compose up -d --build
+GOCACHE=/tmp/shortlink-gocache go test ./...
+GOCACHE=/tmp/shortlink-gocache go test -race ./...
+go vet ./...
 ```
-
-服务发布到宿主机的 `8080` 端口，SQLite 数据保存在名为 `shortlink-data` 的 Docker 卷中。
-
-仓库内的 `.github/workflows/docker.yml` 会在推送 `main`、推送 `v*` 版本标签或手动触发时，构建 `linux/amd64` 和 `linux/arm64` 镜像并上传到：
-
-```text
-ghcr.io/<GitHub 用户或组织>/<仓库名>
-```
-
-`main` 分支生成 `main` 和 `latest` 标签，`v1.2.3` 标签会生成 `1.2.3`、`1.2`、`latest` 等标签。私有镜像需要使用前先执行 `docker login ghcr.io`。
-
-SQLite 使用 WAL 模式，备份时建议短暂停止服务后复制 `data/links.db`，或使用 SQLite 的在线备份工具。

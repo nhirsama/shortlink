@@ -1,0 +1,234 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"time"
+)
+
+const (
+	settingRegistrationEnabled      = "registration_enabled"
+	settingGlobalRatePerMinute      = "rate_limit_global_per_minute"
+	settingLoginRatePerMinute       = "rate_limit_login_per_minute"
+	settingRegisterRatePerHour      = "rate_limit_register_per_hour"
+	settingLinkCreateRatePerMinute  = "rate_limit_link_create_per_minute"
+	settingWriteRatePerMinute       = "rate_limit_write_per_minute"
+	settingCleanupHour              = "cleanup_hour"
+	settingCloudflareEdgeTTLSeconds = "cloudflare_edge_ttl_seconds"
+	defaultGlobalRatePerMinute      = 120
+	defaultLoginRatePerMinute       = 5
+	defaultRegisterRatePerHour      = 5
+	defaultLinkCreateRatePerMinute  = 10
+	defaultWriteRatePerMinute       = 30
+	defaultCleanupHour              = 0
+	defaultCloudflareEdgeTTLSeconds = 300
+)
+
+type runtimeSettings struct {
+	RegistrationEnabled     bool
+	GlobalRatePerMinute     int
+	LoginRatePerMinute      int
+	RegisterRatePerHour     int
+	LinkCreateRatePerMinute int
+	WriteRatePerMinute      int
+	CleanupHour             int
+	CloudflareEdgeTTL       time.Duration
+}
+
+func defaultRuntimeSettings() runtimeSettings {
+	return runtimeSettings{
+		RegistrationEnabled:     true,
+		GlobalRatePerMinute:     defaultGlobalRatePerMinute,
+		LoginRatePerMinute:      defaultLoginRatePerMinute,
+		RegisterRatePerHour:     defaultRegisterRatePerHour,
+		LinkCreateRatePerMinute: defaultLinkCreateRatePerMinute,
+		WriteRatePerMinute:      defaultWriteRatePerMinute,
+		CleanupHour:             defaultCleanupHour,
+		CloudflareEdgeTTL:       defaultCloudflareEdgeTTLSeconds * time.Second,
+	}
+}
+
+func readRuntimeSettings(ctx context.Context, store *Store) (runtimeSettings, error) {
+	values, err := store.GetSettings(ctx)
+	if err != nil {
+		return runtimeSettings{}, err
+	}
+	settings := defaultRuntimeSettings()
+	for key, value := range values {
+		if err := settings.set(key, value); err != nil {
+			return runtimeSettings{}, err
+		}
+	}
+	if err := settings.validate(); err != nil {
+		return runtimeSettings{}, err
+	}
+	return settings, nil
+}
+
+func (s *runtimeSettings) set(key, value string) error {
+	switch key {
+	case settingRegistrationEnabled:
+		parsed, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		s.RegistrationEnabled = parsed
+	case settingGlobalRatePerMinute:
+		return setRateSetting(key, value, &s.GlobalRatePerMinute)
+	case settingLoginRatePerMinute:
+		return setRateSetting(key, value, &s.LoginRatePerMinute)
+	case settingRegisterRatePerHour:
+		return setRateSetting(key, value, &s.RegisterRatePerHour)
+	case settingLinkCreateRatePerMinute:
+		return setRateSetting(key, value, &s.LinkCreateRatePerMinute)
+	case settingWriteRatePerMinute:
+		return setRateSetting(key, value, &s.WriteRatePerMinute)
+	case settingCleanupHour:
+		return setBoundedSetting(key, value, 0, 23, &s.CleanupHour)
+	case settingCloudflareEdgeTTLSeconds:
+		var seconds int
+		if err := setBoundedSetting(key, value, 0, 86400, &seconds); err != nil {
+			return err
+		}
+		s.CloudflareEdgeTTL = time.Duration(seconds) * time.Second
+	}
+	return nil
+}
+
+func setRateSetting(key, value string, destination *int) error {
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 0 || parsed > 1_000_000 {
+		return fmt.Errorf("%s must be between 0 and 1000000", key)
+	}
+	*destination = parsed
+	return nil
+}
+
+func setBoundedSetting(key, value string, minimum, maximum int, destination *int) error {
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < minimum || parsed > maximum {
+		return fmt.Errorf("%s must be between %d and %d", key, minimum, maximum)
+	}
+	*destination = parsed
+	return nil
+}
+
+func (s runtimeSettings) validate() error {
+	if s.GlobalRatePerMinute < 0 || s.LoginRatePerMinute < 0 || s.RegisterRatePerHour < 0 ||
+		s.LinkCreateRatePerMinute < 0 || s.WriteRatePerMinute < 0 {
+		return errors.New("rate limits must not be negative")
+	}
+	if s.CleanupHour < 0 || s.CleanupHour > 23 {
+		return errors.New("cleanup hour is invalid")
+	}
+	if s.CloudflareEdgeTTL < 0 || s.CloudflareEdgeTTL > 24*time.Hour {
+		return errors.New("Cloudflare edge TTL is invalid")
+	}
+	return nil
+}
+
+func (s *server) runtimeSettings() runtimeSettings {
+	s.settingsMu.RLock()
+	defer s.settingsMu.RUnlock()
+	return s.settings
+}
+
+func (s *server) refreshRuntimeSettings(ctx context.Context) error {
+	settings, err := readRuntimeSettings(ctx, s.store)
+	if err != nil {
+		return err
+	}
+	s.settingsMu.Lock()
+	s.settings = settings
+	s.settingsMu.Unlock()
+	return nil
+}
+
+func settingValuesFromRuntime(settings runtimeSettings) map[string]string {
+	return map[string]string{
+		settingRegistrationEnabled:      strconv.FormatBool(settings.RegistrationEnabled),
+		settingGlobalRatePerMinute:      strconv.Itoa(settings.GlobalRatePerMinute),
+		settingLoginRatePerMinute:       strconv.Itoa(settings.LoginRatePerMinute),
+		settingRegisterRatePerHour:      strconv.Itoa(settings.RegisterRatePerHour),
+		settingLinkCreateRatePerMinute:  strconv.Itoa(settings.LinkCreateRatePerMinute),
+		settingWriteRatePerMinute:       strconv.Itoa(settings.WriteRatePerMinute),
+		settingCleanupHour:              strconv.Itoa(settings.CleanupHour),
+		settingCloudflareEdgeTTLSeconds: strconv.Itoa(int(settings.CloudflareEdgeTTL.Seconds())),
+	}
+}
+
+func (s *server) edgeTTL() time.Duration {
+	return s.runtimeSettings().CloudflareEdgeTTL
+}
+
+const cleanupSettingsPollInterval = time.Minute
+
+// cleanupDue reports whether the configured cleanup window has been reached
+// for a local calendar day that has not already been attempted. Keeping the
+// last attempt in memory gives the scheduler a strict once-per-day bound,
+// including when the initial startup cleanup happens before the configured
+// hour.
+func cleanupDue(now, lastAttempt time.Time, cleanupHour int) bool {
+	if cleanupHour < 0 || cleanupHour > 23 {
+		return false
+	}
+	if now.IsZero() || (!lastAttempt.IsZero() && sameLocalDate(now, lastAttempt)) {
+		return false
+	}
+	return now.Hour() >= cleanupHour
+}
+
+func sameLocalDate(left, right time.Time) bool {
+	right = right.In(left.Location())
+	leftYear, leftMonth, leftDay := left.Date()
+	rightYear, rightMonth, rightDay := right.Date()
+	return leftYear == rightYear && leftMonth == rightMonth && leftDay == rightDay
+}
+
+// RunExpiredLinkCleanup performs an immediate cleanup and then runs once at
+// the configured local hour each day. Settings are polled every minute rather
+// than sleeping until a previously calculated deadline, so an administrator
+// can move the cleanup window without waiting for the old deadline or a
+// restart.
+func RunExpiredLinkCleanup(ctx context.Context, store *Store, logger *slog.Logger) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	cleanup := func(now time.Time) {
+		count, err := store.DeleteExpiredLinks(ctx, now)
+		if err != nil {
+			logger.Error("delete expired links", "error", err)
+			return
+		}
+		if count > 0 {
+			logger.Info("deleted expired links", "count", count)
+		}
+	}
+
+	// Startup cleanup is intentional. It also counts as today's attempt so a
+	// process started before the configured hour cannot run twice on that day.
+	lastAttempt := time.Now()
+	cleanup(lastAttempt)
+
+	ticker := time.NewTicker(cleanupSettingsPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			settings, err := readRuntimeSettings(ctx, store)
+			if err != nil {
+				logger.Error("read cleanup settings", "error", err)
+				continue
+			}
+			if cleanupDue(now, lastAttempt, settings.CleanupHour) {
+				lastAttempt = now
+				cleanup(now)
+			}
+		}
+	}
+}

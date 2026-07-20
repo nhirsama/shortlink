@@ -5,29 +5,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>登录 · Shortlink</title>
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
 </head>
 <body class="auth-page">
   <main class="auth-shell">
     <section class="auth-panel" aria-labelledby="login-title">
-      <div class="brand-mark" aria-hidden="true">↗</div>
-      <p class="eyebrow">SHORTLINK</p>
-      <h1 id="login-title">登录管理台</h1>
-      <p class="muted">管理短链接与二维码</p>
+      <a class="auth-brand" href="/" aria-label="Shortlink">
+        <span class="brand-mark" aria-hidden="true">S</span>
+        <span>Shortlink</span>
+      </a>
+      <div class="auth-heading">
+        <h1 id="login-title">登录</h1>
+        <p class="muted">进入短链接管理台</p>
+      </div>
       {{if .Error}}
         <div class="alert alert-error" role="alert">{{.Error}}</div>
       {{end}}
+      {{if .Registered}}
+        <div class="alert alert-success" role="status">注册成功，请登录</div>
+      {{end}}
       <form method="post" action="/login" class="stack-form">
-        <label>
+        <label class="field-label">
           <span>账号</span>
-          <input name="username" autocomplete="username" required autofocus>
+          <input name="username" autocomplete="username" maxlength="32" required autofocus>
         </label>
-        <label>
+        <label class="field-label">
           <span>密码</span>
-          <input name="password" type="password" autocomplete="current-password" required>
+          <input name="password" type="password" autocomplete="current-password" maxlength="128" required>
         </label>
         <button class="button button-primary button-wide" type="submit">登录</button>
       </form>
+      {{if .RegistrationEnabled}}<p class="auth-alternate">还没有账号？<a href="/register">注册</a></p>{{end}}
     </section>
   </main>
 </body>

@@ -143,7 +143,7 @@ func TestInvalidTargetURL(t *testing.T) {
 	}
 }
 
-func TestLoginDoesNotRejectOriginHeaders(t *testing.T) {
+func TestLoginDoesNotValidateOriginHeaders(t *testing.T) {
 	store := testStore(t)
 	cfg := testConfig(storePath(t))
 	handler, err := NewHandler(cfg, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -154,11 +154,15 @@ func TestLoginDoesNotRejectOriginHeaders(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "http://origin.internal/login", strings.NewReader("username=admin&password=admin-password"))
 	request.Host = "origin.internal"
 	request.Header.Set("Origin", "https://another-host.example")
+	request.Header.Set("Sec-Fetch-Site", "cross-site")
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusSeeOther {
-		t.Fatalf("CNAME login status=%d body=%s", recorder.Code, recorder.Body.String())
+		t.Fatalf("login status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if len(recorder.Result().Cookies()) != 1 {
+		t.Fatal("login did not set a session cookie")
 	}
 }
 
@@ -174,6 +178,7 @@ func testConfig(databasePath string) Config {
 		CookieSecure:      false,
 		SessionTTL:        time.Hour,
 		CloudflareEdgeTTL: 5 * time.Minute,
+		TurnstileRequired: false,
 	}
 }
 
